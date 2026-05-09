@@ -5,13 +5,18 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
 import {
   Clock, LogIn, LogOut, User, Wrench, BarChart3,
-  Calendar, CheckCircle, AlertCircle, Coffee, Download,
+  Calendar, CheckCircle, AlertCircle, Coffee, Download, Zap,
 } from 'lucide-react';
+import ClockingPanel from '@/components/ClockingPanel';
+import TechnicianWorkspace from '@/components/TechnicianWorkspace';
+import type { VehicleInService } from '@/components/VehiclesInService';
+import type { Job, Quotation } from '@/lib/quotation-invoice';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 interface ClockEntry {
@@ -116,8 +121,20 @@ function formatElapsed(mins: number): string {
   return `${h}h ${String(m).padStart(2, '0')}m`;
 }
 
+interface ClockingSystemProps {
+  vehiclesInService?: VehicleInService[];
+  jobs?: Job[];
+  quotations?: Quotation[];
+  onClockingData?: (data: any) => void;
+}
+
 // ── Main component ───────────────────────────────────────────────────────────
-export default function ClockingSystem() {
+export default function ClockingSystem({
+  vehiclesInService = [],
+  jobs = [],
+  quotations = [],
+  onClockingData,
+}: ClockingSystemProps) {
   const { t } = useLanguage();
 
   const ENTRY_TYPES: { value: ClockEntry['type']; label: string; color: string }[] = [
@@ -130,6 +147,8 @@ export default function ClockingSystem() {
   const [entries, setEntries] = useState<ClockEntry[]>(buildSampleEntries);
   const [tick, setTick] = useState(0); // for live timer
   const [selectedDate, setSelectedDate] = useState(today);
+  const [selectedVehicle, setSelectedVehicle] = useState<VehicleInService | null>(null);
+  const [showWorkspace, setShowWorkspace] = useState(false);
 
   // Clock in/out dialog state
   const [showDialog, setShowDialog] = useState(false);
@@ -237,8 +256,85 @@ export default function ClockingSystem() {
 
   const typeColor = (type: ClockEntry['type']) => ENTRY_TYPE_COLORS[type] ?? 'bg-slate-100 text-slate-700';
 
+  // Get vehicles in "on-bay" stage
+  const activeJobs = vehiclesInService.filter(v => v.stage === 'on-bay');
+
+  // Get job items for selected vehicle
+  const getJobItemsForVehicle = (vehicleId: number) => {
+    const vehicle = vehiclesInService.find(v => v.id === vehicleId);
+    return vehicle?.pendingJobItems || [];
+  };
+
   return (
     <div className="space-y-6">
+      {/* Technician Work Section - Only if there are active jobs */}
+      {activeJobs.length > 0 && !showWorkspace && (
+        <Card className="border-2 border-blue-300 bg-blue-50">
+          <CardContent className="pt-6">
+            <div className="flex items-start justify-between">
+              <div className="flex-1">
+                <h3 className="text-lg font-semibold text-slate-900 flex items-center gap-2 mb-2">
+                  <Zap className="h-5 w-5 text-blue-600" />
+                  Vehicles Ready for Work
+                </h3>
+                <p className="text-sm text-slate-600">
+                  {activeJobs.length} vehicle{activeJobs.length !== 1 ? 's' : ''} in bay waiting to be worked on
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-2 mt-4 flex-wrap">
+              {activeJobs.map(vehicle => (
+                <Button
+                  key={vehicle.id}
+                  variant="outline"
+                  className="border-blue-300 text-blue-700 hover:bg-blue-100"
+                  onClick={() => {
+                    setSelectedVehicle(vehicle);
+                    setShowWorkspace(true);
+                  }}
+                >
+                  {vehicle.plate} • {vehicle.make} {vehicle.model}
+                </Button>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Technician Workspace - Full screen clocking view */}
+      {showWorkspace && selectedVehicle && (
+        <div className="space-y-4">
+          <Button
+            variant="outline"
+            onClick={() => {
+              setShowWorkspace(false);
+              setSelectedVehicle(null);
+            }}
+            className="mb-2"
+          >
+            ← Back to Overview
+          </Button>
+          <TechnicianWorkspace
+            vehicle={selectedVehicle}
+            jobItems={getJobItemsForVehicle(selectedVehicle.id)}
+            onClockingComplete={(clockingData) => {
+              if (onClockingData) {
+                onClockingData(clockingData);
+              }
+              // Optionally close the workspace after clocking out
+              // setShowWorkspace(false);
+              // setSelectedVehicle(null);
+            }}
+            onWorkComplete={() => {
+              setShowWorkspace(false);
+              setSelectedVehicle(null);
+            }}
+          />
+        </div>
+      )}
+
+      {showWorkspace ? null : (
+        <>
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
@@ -566,6 +662,8 @@ export default function ClockingSystem() {
           })()}
         </DialogContent>
       </Dialog>
+        </>
+      )}
     </div>
   );
 }

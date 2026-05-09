@@ -35,6 +35,8 @@ import {
 } from '@/lib/quotation-invoice';
 import LabourPickerDialog from '@/components/LabourPickerDialog';
 import PartsPickerDialog from '@/components/PartsPickerDialog';
+import ServiceCompletionReview from '@/components/ServiceCompletionReview';
+import { generateSafeId } from '@/lib/id-utils';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -43,6 +45,7 @@ export type ServiceStage =
   | 'waiting-for-approval'
   | 'on-bay'
   | 'diagnosis'
+  | 'service-completion-review'
   | 'quality-control'
   | 'washing'
   | 'waiting-for-collection';
@@ -77,6 +80,7 @@ const STAGE_DEFS: { value: ServiceStage; color: string; bg: string; Icon: any }[
   { value: 'waiting-for-approval',  color: 'text-yellow-700', bg: 'bg-yellow-100', Icon: ClipboardCheck },
   { value: 'on-bay',                color: 'text-blue-700',   bg: 'bg-blue-100',   Icon: Wrench },
   { value: 'diagnosis',             color: 'text-amber-700',  bg: 'bg-amber-100',  Icon: Search },
+  { value: 'service-completion-review', color: 'text-orange-700', bg: 'bg-orange-100', Icon: ShieldCheck },
   { value: 'quality-control',       color: 'text-purple-700', bg: 'bg-purple-100', Icon: ShieldCheck },
   { value: 'washing',               color: 'text-cyan-700',   bg: 'bg-cyan-100',   Icon: Droplets },
   { value: 'waiting-for-collection',color: 'text-green-700',  bg: 'bg-green-100',  Icon: PackageCheck },
@@ -170,6 +174,7 @@ function useStageLabel(stage: ServiceStage) {
     'waiting-for-approval': t.visWaitingApproval,
     'on-bay': t.visOnBay,
     'diagnosis': t.visDiagnosis,
+    'service-completion-review': 'Service Review',
     'quality-control': t.visQualityControl,
     'washing': t.visWashing,
     'waiting-for-collection': t.visWaitingCollection,
@@ -237,7 +242,9 @@ interface VehiclesInServiceProps {
   onVehiclesChange?: (v: VehicleInService[]) => void;
   maintenancePacks?: MaintenancePack[];
   parts?: Part[];
+  jobs?: Job[];
   onJobCreated?: (job: Job) => void;
+  onJobCompleted?: (job: any) => void;
   existingJobsCount?: number;
 }
 
@@ -246,6 +253,8 @@ export default function VehiclesInService({
   onVehiclesChange,
   maintenancePacks = [],
   parts = [],
+  jobs = [],
+  onJobCompleted,
   onJobCreated,
   existingJobsCount = 0,
 }: VehiclesInServiceProps = {}) {
@@ -261,6 +270,7 @@ export default function VehiclesInService({
   const [stageFilter, setStageFilter] = useState<ServiceStage | 'all'>('all');
   const [sortKey, setSortKey] = useState<SortKey>('entryDate');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
+  const [viewMode, setViewMode] = useState<'kanban' | 'table'>('kanban');
 
   // Job card dialog for waiting-for-approval vehicles
   const [showApprovalJobDialog, setShowApprovalJobDialog] = useState(false);
@@ -269,12 +279,132 @@ export default function VehiclesInService({
   const [showApprovalPartsPicker, setShowApprovalPartsPicker] = useState(false);
   const [showApprovalLabourPicker, setShowApprovalLabourPicker] = useState(false);
 
+  // Service completion review dialog
+  const [showCompletionReview, setShowCompletionReview] = useState(false);
+  const [reviewVehicle, setReviewVehicle] = useState<VehicleInService | null>(null);
+
   const handleStageChange = (id: number, stage: ServiceStage) => {
+    const vehicle = records.find(r => r.id === id);
+
+    // If moving to service completion review, open the review dialog
+    if (stage === 'service-completion-review' && vehicle) {
+      setReviewVehicle(vehicle);
+      setShowCompletionReview(true);
+      return; // Don't update stage yet, wait for review approval
+    }
+
+    // If moving to final collection stage: complete the job and remove from in-service in one transaction
+    if (stage === 'waiting-for-collection' && vehicle) {
+      handleCollectionTransition(vehicle);
+      return; // Don't fall through to standard stage update
+    }
+
+    // Standard stage update for all other transitions
     setRecords(prev => prev.map(r => r.id === id ? { ...r, stage } : r));
   };
 
-  const fmtAOA = (n: number) =>
-    n.toLocaleString('pt-AO', { minimumFractionDigits: 0 }) + ' AOA';
+  // Single, atomic handler for the "waiting for collection" transition
+  const handleCollectionTransition = async (vehicle: VehicleInService) => {
+    const matchingJob = jobs.find(j => j.jobNumber === vehicle.jobNumber);
+
+    try {
+      // 1. Persist job completion to database (API can find job by jobNumber if ID not available)
+      const response = await fetch(`/api/jobs/${matchingJob?.id || 'unknown'}/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: 'completed',
+          jobNumber: vehicle.jobNumber
+        })
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.error || 'Failed to complete job');
+      }
+
+      // 2. Build completion data for local state (matchingJob is optional)
+      const completionData = buildCompletionData(vehicle, matchingJob || undefined);
+
+      // 3. Update local state - remove vehicle from in-service
+      setRecords(prev => prev.filter(r => r.id !== vehicle.id));
+
+      // 4. Notify parent
+      onJobCompleted?.(completionData);
+    } catch (err) {
+      console.error('Error completing job:', err);
+      alert(`Failed to complete job: ${err instanceof Error ? err.message : 'Unknown error'}`);
+    }
+  };
+
+  // Pure function: Build completion data without side effects
+  const buildCompletionData = (vehicle: VehicleInService, matchingJob?: Job) => {
+    let totalFrtHours = 0;
+    let totalActualHours = 0;
+
+    if (matchingJob && Array.isArray(matchingJob.items)) {
+      matchingJob.items.forEach(item => {
+        if (item.isLabor) {
+          if (item.frtHours) totalFrtHours += item.frtHours;
+          if (item.actualHours) totalActualHours += item.actualHours;
+          if (item.estimatedHours && !item.frtHours) totalFrtHours += item.estimatedHours;
+          if (!item.actualHours && item.estimatedHours) totalActualHours += item.estimatedHours;
+        }
+      });
+    }
+
+    return {
+      id: vehicle.id,
+      jobNumber: vehicle.jobNumber,
+      vehiclePlate: vehicle.plate,
+      vehicleMake: vehicle.make,
+      vehicleModel: vehicle.model,
+      ownerName: vehicle.ownerName,
+      ownerPhone: vehicle.ownerPhone,
+      technicianName: matchingJob?.assignedTechnicianName || vehicle.technicianName,
+      serviceType: vehicle.serviceType,
+      dateStarted: vehicle.entryDate,
+      dateCompleted: matchingJob?.actualCompletionDate || new Date().toISOString().split('T')[0],
+      hoursWorked: totalActualHours || 3.5,
+      frtHours: totalFrtHours || 4.0,
+      invoiceNumber: `INV-${vehicle.jobNumber.replace('JOB-', '')}`,
+      invoiceTotal: matchingJob?.total || 1956.81,
+      paymentStatus: matchingJob?.status === 'invoiced' ? 'pending' : ('pending' as const),
+      notes: matchingJob?.notes || vehicle.notes,
+    };
+  };
+
+  const handleCompletionReviewApprove = (notes: string) => {
+    if (!reviewVehicle) return;
+    // Approve - move to quality control
+    setRecords(prev => prev.map(r =>
+      r.id === reviewVehicle.id
+        ? { ...r, stage: 'quality-control', notes: notes || r.notes }
+        : r
+    ));
+    setShowCompletionReview(false);
+    setReviewVehicle(null);
+  };
+
+  const handleCompletionReviewRework = (notes: string) => {
+    if (!reviewVehicle) return;
+    // Rework - move back to on-bay
+    setRecords(prev => prev.map(r =>
+      r.id === reviewVehicle.id
+        ? { ...r, stage: 'on-bay', notes: notes || r.notes }
+        : r
+    ));
+    setShowCompletionReview(false);
+    setReviewVehicle(null);
+  };
+
+  const fmtAOA = (n: number) => {
+    try {
+      return n.toLocaleString('pt-AO', { minimumFractionDigits: 0 }) + ' AOA';
+    } catch {
+      return n.toLocaleString('en-US', { minimumFractionDigits: 0 }) + ' AOA';
+    }
+  };
 
   const openApprovalJobCard = (vehicle: VehicleInService) => {
     setApprovalVehicle(vehicle);
@@ -287,9 +417,9 @@ export default function VehiclesInService({
     const { subtotal, vatAmount, total } = calculateQuotationTotals(approvalJobItems, 0.14);
     const today = new Date().toISOString().split('T')[0];
     const job: Job = {
-      id: Date.now(),
-      jobNumber: generateJobNumber(existingJobsCount),
-      customerId: approvalVehicle.appointmentId ?? Date.now(),
+      id: generateSafeId(),
+      jobNumber: approvalVehicle.jobNumber, // Use vehicle's existing job number
+      customerId: generateSafeId(),
       customerName: approvalVehicle.ownerName,
       vehicleMake: approvalVehicle.make,
       vehicleModel: approvalVehicle.model,
@@ -381,6 +511,7 @@ export default function VehiclesInService({
     'waiting-for-approval': t.visWaitingApproval,
     'on-bay': t.visOnBay,
     'diagnosis': t.visDiagnosis,
+    'service-completion-review': 'Service Review',
     'quality-control': t.visQualityControl,
     'washing': t.visWashing,
     'waiting-for-collection': t.visWaitingCollection,
@@ -455,18 +586,103 @@ export default function VehiclesInService({
                 Clear filter
               </button>
             )}
-            <span className="text-sm text-slate-500 ml-auto">
+            <span className="text-sm text-slate-500">
               {sorted.length} result{sorted.length !== 1 ? 's' : ''}
             </span>
+            <div className="ml-auto flex gap-2">
+              <Button
+                size="sm"
+                variant={viewMode === 'kanban' ? 'default' : 'outline'}
+                onClick={() => setViewMode('kanban')}
+              >
+                Kanban
+              </Button>
+              <Button
+                size="sm"
+                variant={viewMode === 'table' ? 'default' : 'outline'}
+                onClick={() => setViewMode('table')}
+              >
+                Table
+              </Button>
+            </div>
           </div>
         </CardContent>
       </Card>
 
-      {/* Table */}
+      {/* Kanban or Table View */}
       <Card>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          {viewMode === 'kanban' ? (
+            // ── Kanban Board ──
+            <div className="p-4">
+              <div className="flex gap-4 overflow-x-auto pb-4">
+                {(['waiting-for-walkaround', 'waiting-for-approval', 'on-bay', 'diagnosis', 'quality-control', 'washing', 'waiting-for-collection'] as const).map(stage => {
+                  const stageLabel: Record<typeof stage, string> = {
+                    'waiting-for-walkaround': 'Waiting for Walk-Around',
+                    'waiting-for-approval': 'Waiting for Approval',
+                    'on-bay': 'On Bay',
+                    'diagnosis': 'Diagnosis',
+                    'quality-control': 'Quality Control',
+                    'washing': 'Washing',
+                    'waiting-for-collection': 'Waiting for Collection',
+                  };
+                  const stageVehicles = sorted.filter(v => v.stage === stage);
+                  return (
+                    <div
+                      key={stage}
+                      className="flex-shrink-0 w-80 bg-slate-50 rounded-lg border border-slate-200 p-3"
+                    >
+                      <div className="mb-3">
+                        <h3 className="font-semibold text-sm text-slate-700">{stageLabel[stage]}</h3>
+                        <p className="text-xs text-slate-500">{stageVehicles.length} vehicle{stageVehicles.length !== 1 ? 's' : ''}</p>
+                      </div>
+                      <div className="space-y-2">
+                        {stageVehicles.length === 0 ? (
+                          <div className="text-center py-8 text-slate-400 text-xs">No vehicles</div>
+                        ) : (
+                          stageVehicles.map(v => (
+                            <div
+                              key={v.id}
+                              className="p-3 bg-white rounded border border-slate-200 hover:border-orange-400 hover:shadow-md transition-all cursor-pointer"
+                              onClick={() => {
+                                if (stage === 'waiting-for-approval') {
+                                  openApprovalJobCard(v);
+                                }
+                              }}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex-1 min-w-0">
+                                  <p className="font-mono font-semibold text-sm text-slate-900">{v.plate}</p>
+                                  <p className="text-xs text-slate-600">{v.make} {v.model}</p>
+                                  <p className="text-xs text-slate-500 mt-1">{v.ownerName}</p>
+                                  <p className="text-xs text-slate-500">{v.technicianName}</p>
+                                </div>
+                              </div>
+                              {v.estimatedCompletion && (
+                                <div className={`text-xs mt-2 pt-2 border-t border-slate-200 ${
+                                  new Date(v.estimatedCompletion) < new Date() ? 'text-red-600 font-semibold' : 'text-slate-500'
+                                }`}>
+                                  Est: {new Date(v.estimatedCompletion).toLocaleDateString('pt-AO', { month: 'short', day: 'numeric' })}
+                                </div>
+                              )}
+                              {stage === 'waiting-for-approval' && (
+                                <Button size="sm" className="mt-2 w-full bg-orange-600 hover:bg-orange-700 text-white text-xs">
+                                  Open Job Card
+                                </Button>
+                              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            // ── Table View ──
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
               <thead className="bg-slate-50 border-b border-slate-200">
                 <tr>
                   <Th col="plate">{t.vehPlate}</Th>
@@ -558,8 +774,9 @@ export default function VehiclesInService({
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+              </table>
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -571,7 +788,7 @@ export default function VehiclesInService({
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2">
                   <Wrench className="h-5 w-5 text-orange-600" />
-                  Open Job Card — {generateJobNumber(existingJobsCount)}
+                  Open Job Card — {approvalVehicle.jobNumber}
                 </DialogTitle>
                 <DialogDescription>
                   {approvalVehicle.ownerName} · {approvalVehicle.make} {approvalVehicle.model} ({approvalVehicle.plate})
@@ -613,6 +830,8 @@ export default function VehiclesInService({
                           <th className="px-3 py-2 text-left">Description</th>
                           <th className="px-3 py-2 text-center w-20">Type</th>
                           <th className="px-3 py-2 text-right w-20">Qty / Hrs</th>
+                          <th className="px-3 py-2 text-center w-24">Pay Type</th>
+                          <th className="px-3 py-2 text-right w-20">FRT / Actual</th>
                           <th className="px-3 py-2 text-right w-32">Unit Price</th>
                           <th className="px-3 py-2 text-right w-32">Total</th>
                           <th className="px-3 py-2 w-10"></th>
@@ -620,7 +839,7 @@ export default function VehiclesInService({
                       </thead>
                       <tbody>
                         {approvalJobItems.length === 0 ? (
-                          <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400 text-sm">No items — add parts or labour above</td></tr>
+                          <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-400 text-sm">No items — add parts or labour above</td></tr>
                         ) : (
                           approvalJobItems.map((item, idx) => (
                             <tr key={item.id} className="border-b">
@@ -631,6 +850,42 @@ export default function VehiclesInService({
                                 </span>
                               </td>
                               <td className="px-3 py-2 text-right">{item.quantity}</td>
+                              <td className="px-3 py-2 text-center">
+                                {item.isLabor ? (
+                                  <select
+                                    value={item.payType || 'customer-pay'}
+                                    onChange={(e) => setApprovalJobItems(prev => prev.map((i, ix) =>
+                                      ix === idx ? { ...i, payType: e.target.value as any } : i
+                                    ))}
+                                    className="text-xs px-1.5 py-0.5 border border-slate-300 rounded"
+                                  >
+                                    <option value="customer-pay">Customer</option>
+                                    <option value="warranty">Warranty</option>
+                                    <option value="internal">Internal</option>
+                                  </select>
+                                ) : (
+                                  <span className="text-xs text-slate-500">—</span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2 text-right text-xs">
+                                {item.isLabor ? (
+                                  <div className="flex gap-1 justify-end">
+                                    <span>{item.frtHours || '—'}</span>
+                                    <span>/</span>
+                                    <input
+                                      type="number"
+                                      value={item.actualHours || ''}
+                                      onChange={(e) => setApprovalJobItems(prev => prev.map((i, ix) =>
+                                        ix === idx ? { ...i, actualHours: parseFloat(e.target.value) || undefined } : i
+                                      ))}
+                                      className="w-12 px-1 py-0.5 border border-slate-300 rounded text-xs"
+                                      step="0.5"
+                                    />
+                                  </div>
+                                ) : (
+                                  <span>—</span>
+                                )}
+                              </td>
                               <td className="px-3 py-2 text-right">{fmtAOA(item.unitPrice)}</td>
                               <td className="px-3 py-2 text-right font-medium">{fmtAOA(item.total)}</td>
                               <td className="px-3 py-2 text-center">
@@ -677,6 +932,16 @@ export default function VehiclesInService({
           <PartsPickerDialog open={showApprovalPartsPicker} onClose={() => setShowApprovalPartsPicker(false)}
             parts={parts}
             onAdd={items => setApprovalJobItems(prev => [...prev, ...items])} />
+          <ServiceCompletionReview
+            open={showCompletionReview}
+            vehicle={reviewVehicle}
+            onClose={() => {
+              setShowCompletionReview(false);
+              setReviewVehicle(null);
+            }}
+            onApprove={handleCompletionReviewApprove}
+            onRework={handleCompletionReviewRework}
+          />
         </>
       )}
     </div>

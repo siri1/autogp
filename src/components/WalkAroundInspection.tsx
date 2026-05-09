@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { generateSafeId } from '@/lib/id-utils';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -567,6 +568,9 @@ export default function WalkAroundInspection({
           vehicleMake: matchedVehicle.make,
           vehicleModel: matchedVehicle.model,
           vehicleYear: matchedVehicle.year,
+          mileage: matchedVehicle.currentMileage,
+          technicianName: initialAppointment.assignedTechnicianName || '',
+          serviceAdvisorName: initialAppointment.serviceAdvisorName || '',
         }));
       }
     }
@@ -585,7 +589,7 @@ export default function WalkAroundInspection({
 
   const pickVehicle = (v: Vehicle) => {
     setPickedVehicle(v);
-    setForm(p => ({ ...p, vehiclePlate: v.plate, vehicleMake: v.make, vehicleModel: v.model, vehicleYear: v.year }));
+    setForm(p => ({ ...p, vehiclePlate: v.plate, vehicleMake: v.make, vehicleModel: v.model, vehicleYear: v.year, mileage: v.currentMileage }));
   };
 
   const custVehicles = pickedCust ? vehicles.filter(v => v.ownerId === pickedCust.id) : [];
@@ -600,7 +604,7 @@ export default function WalkAroundInspection({
   const addDamage = () => {
     if (!selectedZone) return;
     const marker: DamageMarker = {
-      id: Date.now(),
+      id: generateSafeId(),
       zone: selectedZone,
       zoneName: ZONE_LABELS[selectedZone] ?? selectedZone,
       type: damageForm.type,
@@ -622,7 +626,7 @@ export default function WalkAroundInspection({
   ) => {
     const number = generateInspectionNumber(inspections.length);
     const inspection: VehicleInspection = {
-      id: Date.now(),
+      id: generateSafeId(),
       inspectionNumber: number,
       date: form.date!,
       time: form.time!,
@@ -658,43 +662,31 @@ export default function WalkAroundInspection({
     // Export PDF on sign-off
     if (status === 'completed') {
       exportInspectionPDF(inspection);
+      // Add vehicle to in-service list for quotation workflow
+      if (pickedAppointment && onVehicleInService) {
+        onVehicleInService({
+          id: generateSafeId(),
+          jobNumber: `JOB-${Date.now()}`,
+          plate: pickedAppointment.vehiclePlate,
+          make: pickedAppointment.vehicleMake,
+          model: pickedAppointment.vehicleModel,
+          year: new Date().getFullYear(),
+          ownerName: pickedAppointment.customerName,
+          ownerPhone: pickedAppointment.customerPhone,
+          technicianName: pickedAppointment.assignedTechnicianName || 'Unassigned',
+          serviceType: pickedAppointment.serviceType,
+          stage: 'waiting-for-approval',
+          entryDate: today,
+          entryTime: new Date().toTimeString().slice(0, 5),
+          estimatedCompletion: pickedAppointment.date,
+          appointmentId: pickedAppointment.id,
+          inspectionId: inspection.id,
+          notes: pickedAppointment.description,
+        });
+      }
     }
 
-    // After sign-off, open the job card dialog pre-populated with the maintenance pack
-    if (status === 'completed' && pickedAppointment && onVehicleInService) {
-      const pack = maintenancePacks.find(p => p.name === pickedAppointment.serviceType);
-      const labourTasks = pack ? (Array.isArray(pack.labourTasks) ? pack.labourTasks : (typeof pack.labourTasks === 'string' ? JSON.parse(pack.labourTasks) : [])) : [];
-      const initialItems: QuotationItem[] = pack
-        ? labourTasks.map((task: any) => ({
-            id: Date.now() + task.id + Math.random(),
-            description: task.description,
-            quantity: task.estimatedHours,
-            unitPrice: task.rate,
-            isLabor: true,
-            estimatedHours: task.estimatedHours,
-            total: task.total,
-          }))
-        : [];
-      setPendingJobData({ inspection, appointment: pickedAppointment });
-      setPostJobItems(initialItems);
-      setSelectedTechnician(pickedAppointment.assignedTechnicianName || '');
-      setSelectedServiceAdvisor(pickedAppointment.serviceAdvisorName || '');
-      setShowJobCardDialog(true);
-      // Close the inspection form/signature dialog but don't full-reset yet
-      setShowForm(false);
-      setShowSignatureDialog(false);
-      setAdvisorSig(null);
-      setCustomerSig(null);
-      setForm(emptyInspection());
-      setPickedCust(null);
-      setPickedVehicle(null);
-      setPickedAppointment(null);
-      setCustSearch('');
-      setSelectedZone(null);
-      setShowDamageForm(false);
-    } else {
-      resetForm();
-    }
+    resetForm();
   };
 
   const resetForm = () => {
@@ -709,6 +701,11 @@ export default function WalkAroundInspection({
     setShowSignatureDialog(false);
     setAdvisorSig(null);
     setCustomerSig(null);
+    setShowJobCardDialog(false);
+    setPendingJobData(null);
+    setPostJobItems([]);
+    setSelectedTechnician('');
+    setSelectedServiceAdvisor('');
   };
 
   const sendForApproval = () => {
@@ -718,7 +715,7 @@ export default function WalkAroundInspection({
     // Export quotation PDF
     const { subtotal, vatAmount, total } = calculateQuotationTotals(postJobItems, 0.14);
     const quotation: Quotation = {
-      id: Date.now(),
+      id: generateSafeId(),
       quotationNumber: generateQuotationNumber(0),
       date: today,
       validUntil: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
@@ -758,7 +755,7 @@ export default function WalkAroundInspection({
     } else {
       const matchedVehicle = vehicles.find(v => v.plate === appointment.vehiclePlate);
       onVehicleInService?.({
-        id: Date.now(),
+        id: generateSafeId(),
         jobNumber: inspection.inspectionNumber,
         plate: appointment.vehiclePlate,
         make: appointment.vehicleMake,
@@ -781,10 +778,14 @@ export default function WalkAroundInspection({
       });
     }
 
-    // Set appointment to in-progress (removes it from active booking calendar)
+    // Set appointment to in-progress and link walkAroundInspectionId
     if (onAppointmentsChange && appointments) {
       onAppointmentsChange(appointments.map(a =>
-        a.id === appointment.id ? { ...a, status: 'in-progress' } : a
+        a.id === appointment.id ? {
+          ...a,
+          status: 'in-progress',
+          walkAroundInspectionId: inspection.id,
+        } : a
       ));
     }
 
@@ -1014,7 +1015,7 @@ export default function WalkAroundInspection({
                                 const labourTasks = pack ? (Array.isArray(pack.labourTasks) ? pack.labourTasks : (typeof pack.labourTasks === 'string' ? JSON.parse(pack.labourTasks) : [])) : [];
                                 const initialItems: QuotationItem[] = pack
                                   ? labourTasks.map((task: any) => ({
-                                      id: Date.now() + task.id + Math.random(),
+                                      id: generateSafeId(),
                                       description: task.description,
                                       quantity: task.estimatedHours,
                                       unitPrice: task.rate,
@@ -1206,7 +1207,10 @@ export default function WalkAroundInspection({
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <label className="text-sm font-medium text-slate-700 flex items-center gap-1"><Gauge className="h-3.5 w-3.5" />{t.walMileage}</label>
-                  <input type="number" value={form.mileage ?? 0} onChange={e => setForm(p => ({ ...p, mileage: parseInt(e.target.value) || 0 }))} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+                  <div className="bg-slate-100 px-3 py-2 rounded-lg text-sm text-slate-700 font-medium">
+                    {(form.mileage ?? 0).toLocaleString()} km
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">Confirmed at check-in</p>
                 </div>
                 <div className="space-y-1">
                   <label className="text-sm font-medium text-slate-700 flex items-center gap-1"><Fuel className="h-3.5 w-3.5" />{t.walFuelLevel}</label>
@@ -1280,32 +1284,49 @@ export default function WalkAroundInspection({
               {/* Technician + Service Advisor */}
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="text-sm font-medium text-slate-700">{t.walReceivingTechnician} *</label>
-                  <select
-                    value={form.technicianName ?? ''}
-                    onChange={e => setForm(p => ({ ...p, technicianName: e.target.value }))}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-                  >
-                    <option value="">— Select Technician —</option>
-                    {SAMPLE_TECHNICIANS.map(t => (
-                      <option key={t.id} value={t.name}>{t.name}</option>
-                    ))}
-                  </select>
+                  <label className="text-sm font-medium text-slate-700 flex items-center gap-2">{t.walReceivingTechnician} *
+                    {initialAppointment?.assignedTechnicianName && <Badge className="text-xs bg-blue-100 text-blue-700">From Booking</Badge>}
+                  </label>
+                  {initialAppointment?.assignedTechnicianName ? (
+                    <div className="p-3 bg-green-50 border border-green-200 rounded-lg text-sm font-medium text-slate-800">
+                      {form.technicianName}
+                    </div>
+                  ) : (
+                    <select
+                      value={form.technicianName ?? ''}
+                      onChange={e => setForm(p => ({ ...p, technicianName: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="">— Select Technician —</option>
+                      {SAMPLE_TECHNICIANS.map(t => (
+                        <option key={t.id} value={t.name}>{t.name}</option>
+                      ))}
+                    </select>
+                  )}
                 </div>
                 <div className="space-y-1">
-                  <label className="text-sm font-medium text-slate-700">Service Advisor</label>
-                  <select
-                    value={form.serviceAdvisorName ?? ''}
-                    onChange={e => setForm(p => ({ ...p, serviceAdvisorName: e.target.value }))}
-                    className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
-                  >
-                    <option value="">— Select Advisor —</option>
-                    {SAMPLE_SERVICE_ADVISORS.map(a => (
-                      <option key={a.id} value={a.name}>{a.name}</option>
-                    ))}
-                  </select>
+                  <label className="text-sm font-medium text-slate-700 flex items-center gap-2">Service Advisor
+                    {initialAppointment?.serviceAdvisorName && <Badge className="text-xs bg-blue-100 text-blue-700">From Booking</Badge>}
+                  </label>
+                  {initialAppointment?.serviceAdvisorName ? (
+                    <div className="p-3 bg-green-50 border border-green-200 rounded-lg text-sm font-medium text-slate-800">
+                      {form.serviceAdvisorName}
+                    </div>
+                  ) : (
+                    <select
+                      value={form.serviceAdvisorName ?? ''}
+                      onChange={e => setForm(p => ({ ...p, serviceAdvisorName: e.target.value }))}
+                      className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="">— Select Advisor —</option>
+                      {SAMPLE_SERVICE_ADVISORS.map(a => (
+                        <option key={a.id} value={a.name}>{a.name}</option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </div>
+
               <div className="space-y-2">
                 <label className="text-sm font-medium text-slate-700">{t.walGeneralNotes}</label>
                 <textarea
@@ -1503,7 +1524,7 @@ export default function WalkAroundInspection({
       </Dialog>
 
       {/* ── Post-Sign-Off Job Card Dialog ─────────────────────────────── */}
-      {pendingJobData && (
+      {pendingJobData && showJobCardDialog && (
         <>
           <Dialog open={showJobCardDialog} onOpenChange={open => { if (!open) { setShowJobCardDialog(false); setPendingJobData(null); setPostJobItems([]); setSelectedTechnician(''); setSelectedServiceAdvisor(''); } }}>
             <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
@@ -1524,30 +1545,16 @@ export default function WalkAroundInspection({
                   <div><span className="text-slate-500">Vehicle:</span> <span className="font-semibold ml-1">{pendingJobData.appointment.vehicleMake} {pendingJobData.appointment.vehicleModel}</span></div>
                   <div><span className="text-slate-500">Plate:</span> <span className="font-mono font-semibold ml-1">{pendingJobData.appointment.vehiclePlate}</span></div>
                   <div className="flex flex-col gap-1">
-                    <span className="text-slate-500">Technician:</span>
-                    <select
-                      value={selectedTechnician}
-                      onChange={e => setSelectedTechnician(e.target.value)}
-                      className="border border-slate-300 rounded px-2 py-1 text-sm bg-white"
-                    >
-                      <option value="">— Select Technician —</option>
-                      {SAMPLE_TECHNICIANS.map(t => (
-                        <option key={t.id} value={t.name}>{t.name}</option>
-                      ))}
-                    </select>
+                    <span className="text-slate-500 text-xs">Assigned Technician:</span>
+                    <div className="bg-green-50 border border-green-200 px-2 py-1.5 rounded text-sm font-semibold text-green-900">
+                      {selectedTechnician || 'Unassigned'}
+                    </div>
                   </div>
                   <div className="flex flex-col gap-1">
-                    <span className="text-slate-500">Service Advisor:</span>
-                    <select
-                      value={selectedServiceAdvisor}
-                      onChange={e => setSelectedServiceAdvisor(e.target.value)}
-                      className="border border-slate-300 rounded px-2 py-1 text-sm bg-white"
-                    >
-                      <option value="">— Select Service Advisor —</option>
-                      {SAMPLE_SERVICE_ADVISORS.map(a => (
-                        <option key={a.id} value={a.name}>{a.name}</option>
-                      ))}
-                    </select>
+                    <span className="text-slate-500 text-xs">Assigned Service Advisor:</span>
+                    <div className="bg-green-50 border border-green-200 px-2 py-1.5 rounded text-sm font-semibold text-green-900">
+                      {selectedServiceAdvisor || 'Unassigned'}
+                    </div>
                   </div>
                   <div><span className="text-slate-500">Service:</span> <span className="font-semibold ml-1">{pendingJobData.appointment.serviceType}</span></div>
                   <div><span className="text-slate-500">Inspection:</span> <span className="font-mono text-xs font-semibold ml-1 text-teal-700">{pendingJobData.inspection.inspectionNumber}</span></div>
@@ -1610,8 +1617,8 @@ export default function WalkAroundInspection({
                                 </span>
                               </td>
                               <td className="px-3 py-2 text-right">{item.quantity}</td>
-                              <td className="px-3 py-2 text-right">{fmtAOA(item.unitPrice)}</td>
-                              <td className="px-3 py-2 text-right font-medium">{fmtAOA(item.total)}</td>
+                              <td className="px-3 py-2 text-right">{fmtAOA(item.unitPrice ?? 0)}</td>
+                              <td className="px-3 py-2 text-right font-medium">{fmtAOA(item.total ?? 0)}</td>
                               <td className="px-3 py-2 text-center">
                                 <button
                                   onClick={() => setPostJobItems(prev => prev.filter((_, i) => i !== idx))}

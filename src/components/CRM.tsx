@@ -1,5 +1,6 @@
 "use client";
 
+import { generateSafeId } from '@/lib/id-utils';
 import { useState } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -63,11 +64,13 @@ interface CRMProps {
   vehicles: Vehicle[];
   onVehiclesChange: (vehicles: Vehicle[]) => void;
   serviceRecords: ServiceRecord[];
+  appointments?: any[];
+  jobs?: any[];
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-export default function CRM({ customers, onCustomersChange, vehicles, onVehiclesChange, serviceRecords }: CRMProps) {
+export default function CRM({ customers, onCustomersChange, vehicles, onVehiclesChange, serviceRecords, appointments = [], jobs = [] }: CRMProps) {
   const { t } = useLanguage();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<CRMCustomer['status'] | 'all'>('all');
@@ -83,11 +86,22 @@ export default function CRM({ customers, onCustomersChange, vehicles, onVehicles
   const [newCustomer, setNewCustomer] = useState<Partial<CRMCustomer>>({ status: 'prospect', preferredContact: 'phone', tags: [] });
   const [showAssociateDialog, setShowAssociateDialog] = useState(false);
   const [associateSearch, setAssociateSearch] = useState('');
+  const [showVehicleHistoryModal, setShowVehicleHistoryModal] = useState(false);
+  const [selectedVehicleForHistory, setSelectedVehicleForHistory] = useState<Vehicle | null>(null);
 
   // ── Derived data ────────────────────────────────────────────────────────────
 
-  const customerVehicles = (customerId: number) =>
-    vehicles.filter(v => v.ownerId === customerId);
+  const customerVehicles = (customerId: number) => {
+    // Get plates of vehicles with open (non-invoiced) jobs
+    const vehiclesWithOpenJobs = new Set(
+      jobs
+        .filter((j: any) => j.status !== 'invoiced')
+        .map((j: any) => j.vehiclePlate)
+    );
+
+    // Return vehicles owned by customer that don't have open jobs
+    return vehicles.filter(v => v.ownerId === customerId && !vehiclesWithOpenJobs.has(v.plate));
+  };
 
   const customerServiceRecords = (customerId: number) => {
     const vIds = customerVehicles(customerId).map(v => v.id);
@@ -141,7 +155,7 @@ export default function CRM({ customers, onCustomersChange, vehicles, onVehicles
   const handleAddCustomer = () => {
     if (!newCustomer.firstName || !newCustomer.lastName || !newCustomer.phone) return;
     const c: CRMCustomer = {
-      id: Date.now(),
+      id: generateSafeId(),
       firstName: newCustomer.firstName!,
       lastName: newCustomer.lastName!,
       email: newCustomer.email ?? '',
@@ -175,7 +189,7 @@ export default function CRM({ customers, onCustomersChange, vehicles, onVehicles
   const handleAddNote = () => {
     if (!selected || !newNote.trim()) return;
     const note: InteractionNote = {
-      id: Date.now(),
+      id: generateSafeId(),
       date: new Date().toISOString().split('T')[0],
       type: newNoteType,
       content: newNote.trim(),
@@ -429,7 +443,15 @@ export default function CRM({ customers, onCustomersChange, vehicles, onVehicles
                           <td className="px-3 py-2.5 text-slate-600">{v.currentMileage.toLocaleString()} km</td>
                           <td className="px-3 py-2.5 text-center">{vRecords.length}</td>
                           <td className="px-3 py-2.5 font-medium text-slate-700">{fmt(vSpent)}</td>
-                          <td className="px-3 py-2.5">
+                          <td className="px-3 py-2.5 flex gap-2">
+                            <button
+                              onClick={() => {
+                                setSelectedVehicleForHistory(v);
+                                setShowVehicleHistoryModal(true);
+                              }}
+                              className="text-xs text-blue-600 hover:text-blue-800 transition-colors"
+                              title="View history"
+                            >History</button>
                             <button
                               onClick={() => handleRemoveVehicle(v.id)}
                               className="text-xs text-slate-400 hover:text-red-600 transition-colors"
@@ -796,6 +818,125 @@ export default function CRM({ customers, onCustomersChange, vehicles, onVehicles
               className="bg-orange-600 hover:bg-orange-700 text-white"
             >Add Customer</Button>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Vehicle History Modal */}
+      <Dialog open={showVehicleHistoryModal} onOpenChange={setShowVehicleHistoryModal}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Car className="h-5 w-5 text-slate-700" />
+              {selectedVehicleForHistory && (
+                <span>{selectedVehicleForHistory.plate} — {selectedVehicleForHistory.make} {selectedVehicleForHistory.model} ({selectedVehicleForHistory.year})</span>
+              )}
+            </DialogTitle>
+          </DialogHeader>
+
+          {selectedVehicleForHistory && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-3 text-sm">
+                <div className="bg-slate-50 p-3 rounded-lg">
+                  <p className="text-slate-500 text-xs">VIN</p>
+                  <p className="font-mono font-semibold text-slate-900 mt-1">{selectedVehicleForHistory.vin || '—'}</p>
+                </div>
+                <div className="bg-slate-50 p-3 rounded-lg">
+                  <p className="text-slate-500 text-xs">Engine Type</p>
+                  <p className="font-semibold text-slate-900 mt-1">{selectedVehicleForHistory.engineType || '—'}</p>
+                </div>
+                <div className="bg-slate-50 p-3 rounded-lg">
+                  <p className="text-slate-500 text-xs">Current Mileage</p>
+                  <p className="font-semibold text-slate-900 mt-1">{selectedVehicleForHistory.currentMileage.toLocaleString()} km</p>
+                </div>
+              </div>
+
+              <div>
+                <h4 className="text-sm font-semibold text-slate-900 mb-3 flex items-center gap-2">
+                  <Clock className="h-4 w-4 text-orange-600" />
+                  Complete History
+                </h4>
+                <div className="space-y-2">
+                  {/* Appointments */}
+                  {appointments.filter(a => a.vehiclePlate === selectedVehicleForHistory.plate).length > 0 && (
+                    <div className="mb-4">
+                      <h5 className="text-xs font-semibold text-slate-700 mb-2">Appointments</h5>
+                      <div className="space-y-1">
+                        {appointments
+                          .filter(a => a.vehiclePlate === selectedVehicleForHistory.plate)
+                          .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+                          .map((apt) => (
+                            <div key={apt.id} className="border border-slate-200 rounded-lg p-2 bg-blue-50">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex-1">
+                                  <p className="text-xs font-semibold text-slate-900">{apt.appointmentNumber}</p>
+                                  <p className="text-xs text-slate-600 mt-0.5">
+                                    {new Date(apt.date).toLocaleDateString('en-GB')} at {apt.time}
+                                  </p>
+                                  <p className="text-xs text-slate-600">Service: {apt.serviceType}</p>
+                                </div>
+                                <Badge className={`text-xs shrink-0 ${
+                                  apt.status === 'completed' ? 'bg-green-100 text-green-800' :
+                                  apt.status === 'confirmed' ? 'bg-blue-100 text-blue-800' :
+                                  apt.status === 'in-progress' ? 'bg-yellow-100 text-yellow-800' :
+                                  apt.status === 'cancelled' ? 'bg-red-100 text-red-800' :
+                                  'bg-slate-100 text-slate-600'
+                                }`}>{apt.status}</Badge>
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Service Records */}
+                  {serviceRecords.filter(r => r.vehicleId === selectedVehicleForHistory.id).length > 0 && (
+                    <div>
+                      <h5 className="text-xs font-semibold text-slate-700 mb-2">Service Records</h5>
+                      <div className="space-y-2">
+                        {serviceRecords
+                          .filter(r => r.vehicleId === selectedVehicleForHistory.id)
+                          .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+                          .map((record) => (
+                            <div key={record.id} className="border border-slate-200 rounded-lg p-3 bg-white">
+                              <div className="flex items-start justify-between gap-2 mb-2">
+                                <div className="flex-1">
+                                  <p className="font-semibold text-slate-900 text-sm">{record.description}</p>
+                                  <p className="text-xs text-slate-500 mt-1 flex items-center gap-2">
+                                    <Calendar className="h-3 w-3" />
+                                    {new Date(record.date).toLocaleDateString('en-GB', { year: 'numeric', month: 'short', day: 'numeric' })} at {new Date(record.date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}
+                                  </p>
+                                </div>
+                                <Badge className={`text-xs shrink-0 ${
+                                  record.status === 'invoiced' ? 'bg-blue-100 text-blue-800' :
+                                  record.status === 'completed' ? 'bg-green-100 text-green-800' :
+                                  record.status === 'in-progress' ? 'bg-yellow-100 text-yellow-800' :
+                                  'bg-slate-100 text-slate-600'
+                                }`}>{record.status}</Badge>
+                              </div>
+                              <div className="grid grid-cols-3 gap-2 text-xs text-slate-600">
+                                <span>💼 Technician: {record.technicianName}</span>
+                                <span>⚙️ Labour: {fmt(record.laborCost)}</span>
+                                <span>📦 Parts: {fmt(record.partsCost)}</span>
+                              </div>
+                              {record.total > 0 && (
+                                <div className="mt-2 pt-2 border-t border-slate-100 font-semibold text-right text-sm text-slate-900">
+                                  Total: {fmt(record.total)}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {appointments.filter(a => a.vehiclePlate === selectedVehicleForHistory.plate).length === 0 &&
+                   serviceRecords.filter(r => r.vehicleId === selectedVehicleForHistory.id).length === 0 && (
+                    <p className="text-sm text-slate-500 text-center py-6 bg-slate-50 rounded-lg">No history recorded yet.</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>

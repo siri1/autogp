@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from 'react';
+import { generateSafeId } from '@/lib/id-utils';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -47,11 +48,13 @@ import {
   exportInvoiceToPDF,
 } from '@/lib/quotation-invoice';
 import { generateEntriesFromInvoice, type AccountingTransaction } from '@/lib/chart-of-accounts';
+import { createGatePass, exportGatePassToPDF } from '@/lib/gate-pass';
 import { validateTransaction } from '@/lib/chart-of-accounts';
 import type { Part } from '@/components/PartsInventory';
 import type { MaintenancePack } from '@/lib/maintenance-packs';
 import PartsPickerDialog from '@/components/PartsPickerDialog';
 import LabourPickerDialog from '@/components/LabourPickerDialog';
+import CustomerAccountStatus from '@/components/CustomerAccountStatus';
 
 interface QuotationsJobsProps {
   onInvoiceCreated?: (transaction: AccountingTransaction) => void;
@@ -143,7 +146,7 @@ export default function QuotationsJobs({
 
   const createCustomer = () => {
     const c: CRMCustomer = {
-      id: Date.now(), firstName: newCustomerForm.firstName, lastName: newCustomerForm.lastName,
+      id: generateSafeId(), firstName: newCustomerForm.firstName, lastName: newCustomerForm.lastName,
       phone: newCustomerForm.phone, email: newCustomerForm.email,
       status: 'active', customerSince: today, preferredContact: 'phone', tags: [], notes: [],
     };
@@ -154,7 +157,7 @@ export default function QuotationsJobs({
   const createVehicle = () => {
     if (!pickedCustomer) return;
     const v: Vehicle = {
-      id: Date.now(), plate: newVehicleForm.plate.toUpperCase(), vin: '',
+      id: generateSafeId(), plate: newVehicleForm.plate.toUpperCase(), vin: '',
       make: newVehicleForm.make, model: newVehicleForm.model, year: newVehicleForm.year,
       color: '', engineType: '', transmission: '', currentMileage: 0,
       ownerId: pickedCustomer.id, ownerName: fullName(pickedCustomer),
@@ -212,7 +215,7 @@ export default function QuotationsJobs({
       ...prev,
       items: [
         ...(prev.items || []),
-        { id: Date.now(), description: '', quantity: 1, unitPrice: 0, isLabor: false, total: 0 },
+        { id: generateSafeId(), description: '', quantity: 1, unitPrice: 0, isLabor: false, total: 0 },
       ],
     }));
   };
@@ -227,7 +230,12 @@ export default function QuotationsJobs({
 
   const openJobDialog = (job: Job) => {
     setSelectedJob(job);
-    setJobItems(job.items.map(i => ({ ...i })));
+    const items = Array.isArray(job.items)
+      ? job.items
+      : typeof job.items === 'string'
+        ? JSON.parse(job.items)
+        : [];
+    setJobItems(items.map((i: any) => ({ ...i })));
     setShowJobDialog(true);
   };
 
@@ -248,6 +256,8 @@ export default function QuotationsJobs({
         : j
     ));
     setShowJobDialog(false);
+    setJobItems([]);
+    setSelectedJob(null);
   };
 
   const updateQuotationItem = (index: number, field: keyof QuotationItem, value: any) => {
@@ -274,10 +284,18 @@ export default function QuotationsJobs({
   };
 
   const saveQuotation = () => {
+    // Ensure items are present
+    const items = newQuotation.items || [];
+    if (items.length === 0) {
+      alert('Please add at least one item (part or labour) to the quotation');
+      return;
+    }
+
     const quotationNumber = generateQuotationNumber(quotations.length);
+    const { subtotal, vatAmount, total } = calculateQuotationTotals(items, newQuotation.vatRate || 0.14);
 
     const completeQuotation: Quotation = {
-      id: Date.now(),
+      id: generateSafeId(),
       quotationNumber,
       date: newQuotation.date!,
       validUntil: newQuotation.validUntil!,
@@ -289,11 +307,11 @@ export default function QuotationsJobs({
       vehicleModel: newQuotation.vehicleModel!,
       vehicleYear: newQuotation.vehicleYear,
       vehiclePlate: newQuotation.vehiclePlate!,
-      items: newQuotation.items!,
-      subtotal: newQuotation.subtotal!,
+      items,
+      subtotal,
       vatRate: newQuotation.vatRate!,
-      vatAmount: newQuotation.vatAmount!,
-      total: newQuotation.total!,
+      vatAmount,
+      total,
       notes: newQuotation.notes,
       status: 'draft',
       createdBy: 'User',
@@ -321,17 +339,35 @@ export default function QuotationsJobs({
     );
   };
 
-  const convertToJob = (quotation: Quotation) => {
+  const convertToJob = async (quotation: Quotation) => {
+    // Check if customer account is suspended
+    if (process.env.NEXT_PUBLIC_DATABASE_URL) {
+      try {
+        const accountResponse = await fetch(`/api/customers/${quotation.customerId}/account`);
+        if (accountResponse.ok) {
+          const accountData = await accountResponse.json();
+          if (accountData.account.accountStatus === 'suspended') {
+            alert(
+              `Cannot create job: Customer account is suspended.\n\n` +
+              `Credit Limit: ${accountData.account.creditLimit.toLocaleString('pt-AO', { minimumFractionDigits: 2 })}\n` +
+              `Outstanding: ${accountData.account.totalOutstanding.toLocaleString('pt-AO', { minimumFractionDigits: 2 })}\n\n` +
+              `Please collect outstanding payments before creating new jobs.`
+            );
+            return;
+          }
+        }
+      } catch (err) {
+        console.warn('Could not check customer account status:', err);
+      }
+    }
+
     const jobNumber = generateJobNumber(jobs.length);
     const job = convertQuotationToJob(quotation, jobNumber, 1, 'Mike Rodriguez');
 
     setJobs(prev => [job, ...prev]);
+    // Remove quotation from list when converted to job
     setQuotations(prev =>
-      prev.map(q =>
-        q.id === quotation.id
-          ? { ...q, status: 'approved' as const }
-          : q
-      )
+      prev.filter(q => q.id !== quotation.id)
     );
   };
 
@@ -358,7 +394,7 @@ export default function QuotationsJobs({
     const validation = validateTransaction(entries);
 
     const transaction: AccountingTransaction = {
-      id: Date.now(),
+      id: generateSafeId(),
       date: invoice.date,
       reference: invoice.invoiceNumber,
       description: `Invoice - ${invoice.customerName} - ${job.vehicleMake} ${job.vehicleModel}`,
@@ -369,11 +405,11 @@ export default function QuotationsJobs({
       createdBy: 'System (Auto from Invoice)',
     };
 
-    // Update job status
+    // Update job status and store invoice details
     setJobs(prev =>
       prev.map(j =>
         j.id === job.id
-          ? { ...j, status: 'invoiced' as const }
+          ? { ...j, status: 'invoiced' as const, invoiceNumber, paymentStatus: 'unpaid' as const }
           : j
       )
     );
@@ -386,7 +422,11 @@ export default function QuotationsJobs({
     // Export invoice PDF
     exportInvoiceToPDF(invoice, job, language);
 
-    alert(`Invoice ${invoiceNumber} created successfully! Accounting entry posted automatically.`);
+    // Generate and export gate pass (exit document for security)
+    const gatePass = createGatePass(job, invoiceNumber, job.items?.[0]?.quantity || 0);
+    exportGatePassToPDF(gatePass);
+
+    alert(`Invoice ${invoiceNumber} & Gate Pass created successfully!\n\nBoth documents have been downloaded.\nCustomer must present gate pass to security when exiting.`);
   };
 
   return (
@@ -608,7 +648,7 @@ export default function QuotationsJobs({
               <CardDescription>{t.quoSubtitle}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {jobs.map(job => (
+              {jobs.filter(job => job.status !== 'invoiced').map(job => (
                 <Card key={job.id} className="border-slate-200">
                   <CardContent className="p-6">
                     <div className="flex items-start justify-between">
@@ -621,6 +661,11 @@ export default function QuotationsJobs({
                             {getStatusIcon(job.status)}
                             <span className="ml-1">{job.status}</span>
                           </Badge>
+                          {job.status === 'invoiced' && (
+                            <Badge className={job.paymentStatus === 'paid' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}>
+                              {job.paymentStatus === 'paid' ? '✓ Paid' : '! Unpaid'}
+                            </Badge>
+                          )}
                           {job.quotationNumber && (
                             <span className="text-xs text-slate-500">
                               From {job.quotationNumber}
@@ -681,7 +726,7 @@ export default function QuotationsJobs({
 
                         <div className="mt-4 pt-4 border-t">
                           <div className="flex items-center justify-between">
-                            <span className="text-sm text-slate-600">{job.items.length} items</span>
+                            <span className="text-sm text-slate-600">{(Array.isArray(job.items) ? job.items : typeof job.items === 'string' ? JSON.parse(job.items) : []).length} items</span>
                             <div className="text-right">
                               <div className="text-xs text-slate-500">Total Amount</div>
                               <div className="text-xl font-bold text-green-600">{formatCurrency(job.total)}</div>
@@ -731,6 +776,44 @@ export default function QuotationsJobs({
                             Create Invoice
                           </Button>
                         )}
+
+                        {job.status === 'invoiced' && (
+                          <>
+                            <Button
+                              onClick={() => {
+                                if (job.invoiceNumber) {
+                                  const invoice = convertJobToInvoice(job, job.invoiceNumber);
+                                  exportInvoiceToPDF(invoice, job, language);
+                                }
+                              }}
+                              variant="outline"
+                              size="sm"
+                            >
+                              <Download className="h-4 w-4 mr-2" />
+                              Download Invoice
+                            </Button>
+                            <Button
+                              onClick={() => {
+                                const newStatus = job.paymentStatus === 'paid' ? 'unpaid' : 'paid';
+                                setJobs(prev =>
+                                  prev.map(j =>
+                                    j.id === job.id
+                                      ? { ...j, paymentStatus: newStatus as 'unpaid' | 'paid' | 'partial' }
+                                      : j
+                                  )
+                                );
+                                if (newStatus === 'paid') {
+                                  alert(`Payment confirmed for invoice ${job.invoiceNumber}!\nCustomer payment has been recorded.`);
+                                }
+                              }}
+                              size="sm"
+                              className={job.paymentStatus === 'paid' ? 'bg-green-600 hover:bg-green-700 text-white' : 'border-orange-300 text-orange-700 hover:bg-orange-50'}
+                            >
+                              <CheckCircle className="h-4 w-4 mr-2" />
+                              {job.paymentStatus === 'paid' ? '✓ Paid' : 'Mark as Paid'}
+                            </Button>
+                          </>
+                        )}
                       </div>
                     </div>
                   </CardContent>
@@ -754,13 +837,16 @@ export default function QuotationsJobs({
             <div className="space-y-3">
               <h3 className="font-semibold text-slate-900 flex items-center gap-2"><User className="h-4 w-4 text-slate-500" />Customer</h3>
               {pickedCustomer ? (
-                <div className="flex items-center justify-between p-3 bg-green-50 border border-green-200 rounded-lg">
-                  <div>
-                    <p className="font-semibold text-slate-900">{fullName(pickedCustomer)}</p>
-                    <p className="text-sm text-slate-600">{pickedCustomer.phone} · {pickedCustomer.email}</p>
-                    {pickedCustomer.company && <p className="text-xs text-slate-500">{pickedCustomer.company}</p>}
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between p-3 bg-green-50 border border-green-200 rounded-lg">
+                    <div>
+                      <p className="font-semibold text-slate-900">{fullName(pickedCustomer)}</p>
+                      <p className="text-sm text-slate-600">{pickedCustomer.phone} · {pickedCustomer.email}</p>
+                      {pickedCustomer.company && <p className="text-xs text-slate-500">{pickedCustomer.company}</p>}
+                    </div>
+                    <button onClick={() => { setPickedCustomer(null); setPickedVehicle(null); setCustomerSearch(''); }} className="text-xs text-slate-400 hover:text-red-500 ml-4">Change</button>
                   </div>
-                  <button onClick={() => { setPickedCustomer(null); setPickedVehicle(null); setCustomerSearch(''); }} className="text-xs text-slate-400 hover:text-red-500 ml-4">Change</button>
+                  <CustomerAccountStatus customerId={pickedCustomer.id} />
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -1014,18 +1100,40 @@ export default function QuotationsJobs({
       {/* Job Card Dialog — editable */}
       <Dialog open={showJobDialog} onOpenChange={open => { if (!open) setShowJobDialog(false); }}>
         <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Wrench className="h-5 w-5 text-orange-600" />
-              {t.job} — {selectedJob?.jobNumber}
-            </DialogTitle>
-            <DialogDescription>
-              {selectedJob?.customerName} · {selectedJob?.vehicleMake} {selectedJob?.vehicleModel} ({selectedJob?.vehiclePlate})
-            </DialogDescription>
-          </DialogHeader>
+          {selectedJob && (() => {
+            const isJobReadOnly = selectedJob.status === 'completed' || selectedJob.status === 'invoiced';
+            return (
+              <>
+                <DialogHeader>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex-1">
+                      <DialogTitle className="flex items-center gap-2">
+                        <Wrench className="h-5 w-5 text-orange-600" />
+                        {t.job} — {selectedJob?.jobNumber}
+                      </DialogTitle>
+                    </div>
+                    {isJobReadOnly && (
+                      <Badge className="bg-amber-100 text-amber-800 whitespace-nowrap mt-1">
+                        Read-Only
+                      </Badge>
+                    )}
+                  </div>
+                  <DialogDescription>
+                    {selectedJob?.customerName} · {selectedJob?.vehicleMake} {selectedJob?.vehicleModel} ({selectedJob?.vehiclePlate})
+                  </DialogDescription>
 
-          {selectedJob && (
-            <div className="space-y-5">
+                  {isJobReadOnly && (
+                    <div className="bg-amber-50 border border-amber-200 rounded p-3 text-sm text-amber-900 mt-3">
+                      <strong>⚠️ Completed Job</strong>
+                      <p className="mt-1">
+                        This job has been completed and cannot be edited.
+                        {selectedJob.status === 'invoiced' ? ' It has been invoiced.' : ''}
+                      </p>
+                    </div>
+                  )}
+                </DialogHeader>
+
+                <div className="space-y-5">
               {/* Job info row */}
               <div className="grid grid-cols-2 gap-3 text-sm bg-slate-50 rounded-lg p-4">
                 <div><span className="text-slate-500">{t.technician}:</span> <span className="font-semibold ml-1">{selectedJob.assignedTechnicianName}</span></div>
@@ -1041,28 +1149,30 @@ export default function QuotationsJobs({
               <div>
                 <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
                   <h3 className="font-semibold text-slate-900">Parts &amp; Labour</h3>
-                  <div className="flex gap-2 flex-wrap">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="border-blue-300 text-blue-700 hover:bg-blue-50"
-                      onClick={() => setShowJobPartsPicker(true)}
-                      disabled={parts.length === 0}
-                    >
-                      <Plus className="h-4 w-4 mr-1" />
-                      {t.mntSelectParts}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="border-orange-300 text-orange-700 hover:bg-orange-50"
-                      onClick={() => setShowJobLabourPicker(true)}
-                      disabled={maintenancePacks.filter(p => p.isActive).length === 0}
-                    >
-                      <Wrench className="h-4 w-4 mr-1" />
-                      {t.mntSelectPack}
-                    </Button>
-                  </div>
+                  {!isJobReadOnly && (
+                    <div className="flex gap-2 flex-wrap">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="border-blue-300 text-blue-700 hover:bg-blue-50"
+                        onClick={() => setShowJobPartsPicker(true)}
+                        disabled={parts.length === 0}
+                      >
+                        <Plus className="h-4 w-4 mr-1" />
+                        {t.mntSelectParts}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="border-orange-300 text-orange-700 hover:bg-orange-50"
+                        onClick={() => setShowJobLabourPicker(true)}
+                        disabled={maintenancePacks.filter(p => p.isActive).length === 0}
+                      >
+                        <Wrench className="h-4 w-4 mr-1" />
+                        {t.mntSelectPack}
+                      </Button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="border rounded-lg overflow-hidden">
@@ -1070,17 +1180,19 @@ export default function QuotationsJobs({
                     <thead className="bg-slate-100 border-b">
                       <tr>
                         <th className="px-3 py-2 text-left">{t.description}</th>
-                        <th className="px-3 py-2 text-center w-20">Type</th>
+                        <th className="px-3 py-2 text-center w-16">Type</th>
                         <th className="px-3 py-2 text-right w-20">{t.quantity}</th>
-                        <th className="px-3 py-2 text-right w-32">{t.unitPrice}</th>
-                        <th className="px-3 py-2 text-right w-32">{t.total}</th>
+                        <th className="px-3 py-2 text-right w-24">FRT/Actual</th>
+                        <th className="px-3 py-2 text-right w-20">Pay Type</th>
+                        <th className="px-3 py-2 text-right w-28">{t.unitPrice}</th>
+                        <th className="px-3 py-2 text-right w-28">{t.total}</th>
                         <th className="px-3 py-2 w-10"></th>
                       </tr>
                     </thead>
                     <tbody>
                       {jobItems.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="px-4 py-8 text-center text-slate-400 text-sm">
+                          <td colSpan={8} className="px-4 py-8 text-center text-slate-400 text-sm">
                             No items yet — add parts from warehouse or labour from maintenance packs
                           </td>
                         </tr>
@@ -1099,15 +1211,41 @@ export default function QuotationsJobs({
                               </Badge>
                             </td>
                             <td className="px-3 py-2 text-right text-slate-600">{item.quantity}{item.isLabor ? 'h' : ''}</td>
+                            <td className="px-3 py-2 text-center text-slate-600">
+                              {item.isLabor ? (
+                                <span className="text-xs">
+                                  {item.frtHours ? `${item.frtHours}h` : '—'} / {item.actualHours ? `${item.actualHours}h` : '—'}
+                                </span>
+                              ) : '—'}
+                            </td>
+                            <td className="px-3 py-2 text-center text-xs">
+                              {item.isLabor ? (
+                                <select
+                                  value={item.payType || 'customer-pay'}
+                                  onChange={(e) => {
+                                    const updated = [...jobItems];
+                                    updated[idx] = { ...updated[idx], payType: e.target.value as 'customer-pay' | 'warranty' | 'internal' };
+                                    setJobItems(updated);
+                                  }}
+                                  className="px-2 py-1 border border-slate-200 rounded text-xs"
+                                >
+                                  <option value="customer-pay">Customer</option>
+                                  <option value="warranty">Warranty</option>
+                                  <option value="internal">Internal</option>
+                                </select>
+                              ) : '—'}
+                            </td>
                             <td className="px-3 py-2 text-right text-slate-600">{formatCurrency(item.unitPrice)}</td>
                             <td className="px-3 py-2 text-right font-semibold text-slate-800">{formatCurrency(item.total)}</td>
                             <td className="px-3 py-2 text-center">
-                              <button
-                                onClick={() => removeJobItem(idx)}
-                                className="text-slate-300 hover:text-red-500 transition-colors"
-                              >
-                                ×
-                              </button>
+                              {!isJobReadOnly && (
+                                <button
+                                  onClick={() => removeJobItem(idx)}
+                                  className="text-slate-300 hover:text-red-500 transition-colors"
+                                >
+                                  ×
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))
@@ -1118,17 +1256,17 @@ export default function QuotationsJobs({
                       return (
                         <tfoot className="bg-slate-50 font-semibold border-t">
                           <tr>
-                            <td colSpan={4} className="px-3 py-2 text-right text-sm">Subtotal:</td>
+                            <td colSpan={6} className="px-3 py-2 text-right text-sm">Subtotal:</td>
                             <td className="px-3 py-2 text-right text-sm">{formatCurrency(subtotal)}</td>
                             <td></td>
                           </tr>
                           <tr>
-                            <td colSpan={4} className="px-3 py-2 text-right text-sm">VAT (14%):</td>
+                            <td colSpan={6} className="px-3 py-2 text-right text-sm">VAT (14%):</td>
                             <td className="px-3 py-2 text-right text-sm">{formatCurrency(vatAmount)}</td>
                             <td></td>
                           </tr>
                           <tr className="text-base">
-                            <td colSpan={4} className="px-3 py-3 text-right">TOTAL:</td>
+                            <td colSpan={6} className="px-3 py-3 text-right">TOTAL:</td>
                             <td className="px-3 py-3 text-right text-green-700 font-bold">{formatCurrency(total)}</td>
                             <td></td>
                           </tr>
@@ -1141,13 +1279,25 @@ export default function QuotationsJobs({
 
               {/* Actions */}
               <div className="flex justify-end gap-2 pt-2 border-t">
-                <Button variant="outline" onClick={() => setShowJobDialog(false)}>{t.cancel}</Button>
-                <Button onClick={saveJobItems} className="bg-orange-600 hover:bg-orange-700 text-white">
-                  Save Job Card
-                </Button>
+                {isJobReadOnly ? (
+                  <Button variant="outline" onClick={() => setShowJobDialog(false)}>
+                    Close
+                  </Button>
+                ) : (
+                  <>
+                    <Button variant="outline" onClick={() => setShowJobDialog(false)}>
+                      {t.cancel}
+                    </Button>
+                    <Button onClick={saveJobItems} className="bg-orange-600 hover:bg-orange-700 text-white">
+                      Save Job Card
+                    </Button>
+                  </>
+                )}
               </div>
-            </div>
-          )}
+                </div>
+              </>
+            );
+          })()}
         </DialogContent>
       </Dialog>
 

@@ -86,7 +86,7 @@ export default function PartsPickerDialog({
   const addSelected = () => {
     if (selections.size === 0) return;
     const items: QuotationItem[] = Array.from(selections.values()).map(({ part, quantity }) => ({
-      id: Date.now() + part.id + Math.random(),
+      id: Math.floor(Math.random() * 1000000),
       description: part.name,
       partNumber: part.partNumber,
       quantity,

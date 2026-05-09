@@ -33,7 +33,29 @@
       "Bash(curl -s http://localhost:3000/api/appointments)",
       "Bash(taskkill /PID 28840 /F)",
       "Bash(pkill -9 -f \"node.*next\")",
-      "Bash(curl -X POST http://localhost:3000/api/appointments -H 'Content-Type: application/json' -d '[{\"id\":999,\"appointmentNumber\":\"APT-2026-999\",\"date\":\"2026-04-26\",\"time\":\"10:00\",\"duration\":1.5,\"customerId\":99,\"customerName\":\"Test Customer\",\"customerPhone\":\"111111\",\"customerEmail\":\"test@test.com\",\"vehicleMake\":\"Toyota\",\"vehicleModel\":\"Camry\",\"vehiclePlate\":\"XYZ-999\",\"serviceType\":\"Test\",\"description\":\"Test appointment\",\"status\":\"scheduled\",\"createdDate\":\"2026-04-26\"}]')"
+      "Bash(curl -X POST http://localhost:3000/api/appointments -H 'Content-Type: application/json' -d '[{\"id\":999,\"appointmentNumber\":\"APT-2026-999\",\"date\":\"2026-04-26\",\"time\":\"10:00\",\"duration\":1.5,\"customerId\":99,\"customerName\":\"Test Customer\",\"customerPhone\":\"111111\",\"customerEmail\":\"test@test.com\",\"vehicleMake\":\"Toyota\",\"vehicleModel\":\"Camry\",\"vehiclePlate\":\"XYZ-999\",\"serviceType\":\"Test\",\"description\":\"Test appointment\",\"status\":\"scheduled\",\"createdDate\":\"2026-04-26\"}]')",
+      "Bash(taskkill /PID 23956 /F)",
+      "PowerShell(Stop-Process -Id 23956 -Force)",
+      "Bash(curl -s http://localhost:3000/api/seed)",
+      "Bash(curl -s http://localhost:3000/api/vehicles)",
+      "Bash(curl -s http://localhost:3000/)",
+      "PowerShell(Stop-Process -Id 27036 -Force)",
+      "PowerShell(Get-Process node -ErrorAction SilentlyContinue)",
+      "PowerShell(Stop-Process -Force)",
+      "Bash(sed -i '1s/^/import { generateSafeId } from '\\\\''@\\\\/lib\\\\/id-utils'\\\\'';\\\\n/' /c/AutoGP/src/components/PartsInventory.tsx)",
+      "Bash(sed -i 's/id: Date\\\\.now\\(\\)/id: generateSafeId\\(\\)/g' /c/AutoGP/src/components/PartsInventory.tsx)",
+      "Bash(sed -i 's/id: Date\\\\.now\\(\\) + Math\\\\.random\\(\\)/id: generateSafeId\\(\\)/g' /c/AutoGP/src/components/PartsInventory.tsx)",
+      "Bash(sed -i '1s/^/import { generateSafeId } from '\\\\''@\\\\/lib\\\\/id-utils'\\\\'';\\\\n/' /c/AutoGP/src/components/MaintenancePacks.tsx)",
+      "Bash(curl -s http://localhost:3000/api/quotations)",
+      "Bash(pkill -f \"npm run dev\")",
+      "Bash(npm run *)",
+      "Bash(killall node *)",
+      "Bash(taskkill /PID 23764 /F)",
+      "Bash(awk '{print $2}')",
+      "Bash(xargs kill *)"
+    ],
+    "additionalDirectories": [
+      "\\tmp"
     ]
   }
 }

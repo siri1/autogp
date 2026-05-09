@@ -1,0 +1,5 @@
+-- AlterTable
+ALTER TABLE "Vehicle" ALTER COLUMN "ownerId" SET DEFAULT 0,
+ALTER COLUMN "ownerName" SET DEFAULT '',
+ALTER COLUMN "ownerPhone" SET DEFAULT '',
+ALTER COLUMN "ownerEmail" SET DEFAULT '';

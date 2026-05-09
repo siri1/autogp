@@ -1,10 +1,24 @@
 generator client {
-  provider        = "prisma-client-js"
-  output          = "../src/generated/prisma/client"
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma/client"
 }
 
 datasource db {
   provider = "postgresql"
+}
+
+enum JobCardStatus {
+  CHECKED_IN
+  AWAITING_PRE_INSPECTION
+  PRE_INSPECTION_COMPLETE
+  QUOTATION_RAISED
+  AWAITING_APPROVAL
+  APPROVED
+  IN_PROGRESS
+  COMPLETED
+  INVOICED
+  PARTIALLY_PAID
+  PAID
 }
 
 model Customer {
@@ -19,38 +33,38 @@ model Customer {
 }
 
 model Appointment {
-  id                      Int      @id @default(autoincrement())
-  appointmentNumber       String   @unique
-  date                    String
-  time                    String
-  duration                Float
-  customerId              Int
-  customerName            String
-  customerPhone           String
-  customerEmail           String?
-  vehicleMake             String
-  vehicleModel            String
-  vehiclePlate            String
-  serviceType             String
-  description             String
-  assignedTechnicianId    Int?
-  assignedTechnicianName  String?
-  serviceAdvisorId        Int?
-  serviceAdvisorName      String?
-  status                  String   @default("scheduled")
-  bayNumber               Int?
-  estimatedCost           Float?
-  notes                   String?
-  createdDate             String
-  confirmedDate           String?
-  jobCardId               Int?
-  quotationId             Int?
-  walkAroundInspectionId  Int?
+  id                     Int     @id @default(autoincrement())
+  appointmentNumber      String  @unique
+  date                   String
+  time                   String
+  duration               Float
+  customerId             Int
+  customerName           String
+  customerPhone          String
+  customerEmail          String?
+  vehicleMake            String
+  vehicleModel           String
+  vehiclePlate           String
+  serviceType            String
+  description            String
+  assignedTechnicianId   Int?
+  assignedTechnicianName String?
+  serviceAdvisorId       Int?
+  serviceAdvisorName     String?
+  status                 String  @default("scheduled")
+  bayNumber              Int?
+  estimatedCost          Float?
+  notes                  String?
+  createdDate            String
+  confirmedDate          String?
+  jobCardId              Int?
+  quotationId            Int?
+  walkAroundInspectionId Int?
 }
 
 model Quotation {
-  id              Int      @id @default(autoincrement())
-  quotationNumber String   @unique
+  id              Int     @id @default(autoincrement())
+  quotationNumber String  @unique
   date            String
   validUntil      String
   customerId      Int
@@ -60,20 +74,20 @@ model Quotation {
   vehicleMake     String
   vehicleModel    String
   vehiclePlate    String
-  items           Json     @default("[]")
-  subtotal        Float    @default(0)
-  vatRate         Float    @default(0.14)
-  vatAmount       Float    @default(0)
-  total           Float    @default(0)
+  items           Json    @default("[]")
+  subtotal        Float   @default(0)
+  vatRate         Float   @default(0.14)
+  vatAmount       Float   @default(0)
+  total           Float   @default(0)
   notes           String?
-  status          String   @default("draft")
+  status          String  @default("draft")
   createdBy       String
   approvedDate    String?
 }
 
 model Job {
-  id                      Int      @id @default(autoincrement())
-  jobNumber               String   @unique
+  id                      Int                 @id @default(autoincrement())
+  jobNumber               String              @unique
   quotationId             Int?
   quotationNumber         String?
   customerId              Int
@@ -84,34 +98,107 @@ model Job {
   startDate               String
   estimatedCompletionDate String
   actualCompletionDate    String?
-  status                  String   @default("pending")
+  status                  String              @default("pending")
+  cardStatus              JobCardStatus       @default(CHECKED_IN)
+  mileageAtEntry          Int                 @default(0)
   assignedTechnicianId    Int?
   assignedTechnicianName  String?
-  items                   Json     @default("[]")
-  subtotal                Float    @default(0)
-  vatAmount               Float    @default(0)
-  total                   Float    @default(0)
+  serviceAdvisorId        Int?
+  serviceAdvisorName      String?
+  items                   Json                @default("[]")
+  subtotal                Decimal             @default(0)
+  vatAmount               Decimal             @default(0)
+  total                   Decimal             @default(0)
   notes                   String?
+  invoiceId               Int?
+  invoice                 Invoice?
+  allocations             PaymentAllocation[]
+  paymentStatus           String              @default("unpaid")
+}
+
+model Invoice {
+  id            Int                 @id @default(autoincrement())
+  invoiceNumber String              @unique
+  jobId         Int                 @unique
+  job           Job                 @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  customerId    Int
+  customerName  String
+  jobNumber     String
+  vehicleReg    String              @default("")
+  subtotal      Decimal             @default(0)
+  taxAmount     Decimal             @default(0)
+  total         Decimal             @default(0)
+  dateIssued    DateTime            @default(now())
+  dueDate       DateTime
+  status        String              @default("UNPAID")
+  notes         String?
+  payments      Payment[]
+  allocations   PaymentAllocation[]
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+}
+
+model Payment {
+  id            Int                 @id @default(autoincrement())
+  paymentNumber String              @unique
+  invoiceId     Int
+  invoice       Invoice             @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  customerId    Int
+  amount        Decimal             @default(0)
+  paymentDate   DateTime
+  method        String
+  reference     String?
+  receiptNumber String              @unique
+  notes         String?
+  allocations   PaymentAllocation[]
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+}
+
+model PaymentAllocation {
+  id        Int      @id @default(autoincrement())
+  paymentId Int
+  payment   Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  invoiceId Int
+  invoice   Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  jobId     Int
+  job       Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  amount    Decimal  @default(0)
+  createdAt DateTime @default(now())
+
+  @@unique([paymentId, invoiceId])
+}
+
+model CustomerAccount {
+  id                Int       @id @default(autoincrement())
+  customerId        Int       @unique
+  creditLimit       Decimal   @default(0)
+  accountStatus     String    @default("CURRENT")
+  totalOutstanding  Decimal   @default(0)
+  unallocatedCredit Decimal   @default(0)
+  lastPaymentDate   DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 }
 
 model Part {
-  id            Int      @id @default(autoincrement())
-  partNumber    String   @unique
+  id            Int    @id @default(autoincrement())
+  partNumber    String @unique
   name          String
   description   String
   category      String
   manufacturer  String
   supplierId    Int
   supplierName  String
-  currentStock  Int      @default(0)
-  minimumStock  Int      @default(0)
-  maximumStock  Int      @default(0)
-  reorderPoint  Int      @default(0)
+  currentStock  Int    @default(0)
+  minimumStock  Int    @default(0)
+  maximumStock  Int    @default(0)
+  reorderPoint  Int    @default(0)
   unit          String
-  costPrice     Float    @default(0)
-  sellPrice     Float    @default(0)
+  costPrice     Float  @default(0)
+  sellPrice     Float  @default(0)
   location      String
-  status        String   @default("in-stock")
+  status        String @default("in-stock")
   lastRestocked String
   lastSold      String
 }
@@ -128,7 +215,7 @@ model Supplier {
 }
 
 model StockMovement {
-  id         Int    @id @default(autoincrement())
+  id         Int     @id @default(autoincrement())
   partId     Int
   partNumber String
   partName   String
@@ -140,8 +227,8 @@ model StockMovement {
 }
 
 model Vehicle {
-  id              Int    @id @default(autoincrement())
-  plate           String @unique
+  id              Int     @id @default(autoincrement())
+  plate           String  @unique
   vin             String
   make            String
   model           String
@@ -149,18 +236,18 @@ model Vehicle {
   color           String
   engineType      String
   transmission    String
-  currentMileage  Int    @default(0)
-  ownerId         Int
-  ownerName       String
-  ownerPhone      String
-  ownerEmail      String
+  currentMileage  Int     @default(0)
+  ownerId         Int     @default(0)
+  ownerName       String  @default("")
+  ownerPhone      String  @default("")
+  ownerEmail      String  @default("")
   firstRegistered String
   notes           String?
 }
 
 model VehicleInspection {
-  id                      Int    @id @default(autoincrement())
-  inspectionNumber        String @unique
+  id                      Int     @id @default(autoincrement())
+  inspectionNumber        String  @unique
   date                    String
   time                    String
   appointmentId           Int?
@@ -171,21 +258,21 @@ model VehicleInspection {
   vehicleMake             String
   vehicleModel            String
   vehicleYear             Int?
-  mileage                 Int    @default(0)
-  fuelLevel               String @default("1/2")
-  damageMarkers           Json   @default("[]")
-  generalNotes            String @default("")
+  mileage                 Int     @default(0)
+  fuelLevel               String  @default("1/2")
+  damageMarkers           Json    @default("[]")
+  generalNotes            String  @default("")
   technicianName          String
   serviceAdvisorName      String?
   serviceAdvisorSignature String?
   customerSignature       String?
-  status                  String @default("draft")
+  status                  String  @default("draft")
   createdDate             String
 }
 
 model VehicleInService {
-  id                  Int    @id @default(autoincrement())
-  jobNumber           String @unique
+  id                  Int     @id @default(autoincrement())
+  jobNumber           String  @unique
   plate               String
   make                String
   model               String
@@ -195,12 +282,12 @@ model VehicleInService {
   technicianName      String
   bayNumber           Int?
   serviceType         String
-  stage               String @default("waiting-for-walkaround")
+  stage               String  @default("waiting-for-walkaround")
   entryDate           String
   entryTime           String
   estimatedCompletion String
   notes               String?
-  pendingJobItems     Json   @default("[]")
+  pendingJobItems     Json    @default("[]")
   bookedDate          String?
   appointmentId       Int?
   inspectionId        Int?
@@ -221,10 +308,10 @@ model MaintenancePack {
 }
 
 model CRMCustomer {
-  id               Int    @id @default(autoincrement())
+  id               Int     @id @default(autoincrement())
   firstName        String
   lastName         String
-  email            String @unique
+  email            String  @unique
   phone            String
   whatsapp         String?
   address          String?
@@ -232,29 +319,76 @@ model CRMCustomer {
   idNumber         String?
   company          String?
   vatNumber        String?
-  status           String @default("active")
+  status           String  @default("active")
   customerSince    String
   lastContact      String?
   nextFollowUp     String?
-  preferredContact String @default("phone")
-  tags             Json   @default("[]")
-  notes            Json   @default("[]")
+  preferredContact String  @default("phone")
+  tags             Json    @default("[]")
+  notes            Json    @default("[]")
 }
 
 model PartsQuote {
-  id            Int    @id @default(autoincrement())
-  quoteNumber   String @unique
+  id            Int     @id @default(autoincrement())
+  quoteNumber   String  @unique
   date          String
   validUntil    String
   customerName  String
   customerPhone String?
-  items         Json   @default("[]")
-  subtotal      Float  @default(0)
-  vatRate       Float  @default(0.14)
-  vatAmount     Float  @default(0)
-  total         Float  @default(0)
-  status        String @default("open")
+  items         Json    @default("[]")
+  subtotal      Float   @default(0)
+  vatRate       Float   @default(0.14)
+  vatAmount     Float   @default(0)
+  total         Float   @default(0)
+  status        String  @default("open")
   notes         String?
   invoiceNumber String?
   invoiceDate   String?
+}
+
+model ClockEntry {
+  id             Int       @id @default(autoincrement())
+  jobId          Int
+  jobNumber      String
+  technicianId   Int
+  technicianName String
+  vehiclePlate   String
+  clockInTime    DateTime
+  clockOutTime   DateTime?
+  totalMinutes   Int?
+  status         String    @default("clocked-in")
+  notes          String?
+  frtHours       Float     @default(0)
+  actualHours    Float?
+  overageHours   Float?
+  activities     Json      @default("[]")
+  createdAt      DateTime  @default(now())
+}
+
+model TimeActivity {
+  id              Int       @id @default(autoincrement())
+  clockEntryId    Int
+  activityType    String    @default("labour")
+  description     String
+  startTime       DateTime
+  endTime         DateTime?
+  durationMinutes Int
+  partId          Int?
+  partName        String?
+  quantity        Float?
+  costPerUnit     Float?
+  totalCost       Float?
+  createdAt       DateTime  @default(now())
+}
+
+model TimeCharge {
+  id           Int      @id @default(autoincrement())
+  jobId        Int
+  clockEntryId Int?
+  chargeType   String
+  hours        Float?
+  rate         Float?
+  totalAmount  Float
+  description  String
+  createdAt    DateTime @default(now())
 }

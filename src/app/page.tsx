@@ -42,6 +42,7 @@ import {
   LogOut,
   Building2,
   Truck,
+  CheckCircle2,
 } from 'lucide-react';
 import WorkshopKPIs from '@/components/WorkshopKPIs';
 import ChartOfAccounts from '@/components/ChartOfAccounts';
@@ -55,6 +56,8 @@ import WorkflowView from '@/components/WorkflowView';
 import MaintenancePacks from '@/components/MaintenancePacks';
 import WalkAroundInspection from '@/components/WalkAroundInspection';
 import ClockingSystem from '@/components/ClockingSystem';
+import CustomerInvoicing from '@/components/CustomerInvoicing';
+import CompletedJobs from '@/components/CompletedJobs';
 import ReportingModule from '@/components/ReportingModule';
 import TenantManagement from '@/components/TenantManagement';
 import GarageManagement from '@/components/GarageManagement';
@@ -65,7 +68,8 @@ import { type CRMCustomer } from '@/lib/crm-data';
 import { SAMPLE_SERVICE_RECORDS } from '@/components/VehicleDatabase';
 import { type MaintenancePack } from '@/lib/maintenance-packs';
 import { type VehicleInspection } from '@/lib/vehicle-inspection';
-import { type Job, type Quotation } from '@/lib/quotation-invoice';
+import { type Job, type Quotation, convertJobToInvoice, generateInvoiceNumber } from '@/lib/quotation-invoice';
+import { type Invoice, type AccountingTransaction, type JournalEntry, generateEntriesFromInvoice, validateTransaction, SAMPLE_INVOICES } from '@/lib/chart-of-accounts';
 import { exportSystemDocumentation } from '@/lib/documentation-export';
 import { exportUserGuidePDF } from '@/lib/user-guide-export';
 
@@ -98,6 +102,10 @@ const MENU_ITEMS: MenuItem[] = [
   { id: 'quotations',   labelKey: 'navQuotations',   descKey: 'navQuotationsDesc',   icon: ClipboardList },
   { id: 'parts',        labelKey: 'navParts',        descKey: 'navPartsDesc',        icon: Package },
   { id: 'clocking',     labelKey: 'navClocking',     descKey: 'navClockingDesc',     icon: Clock },
+
+  // ── Fulfillment ────────────────────────────────────────────────────
+  { id: 'completed-jobs', labelKey: 'navCompletedJobs', descKey: 'navCompletedJobsDesc', icon: CheckCircle2, group: 'Fulfillment' },
+  { id: 'invoicing',      labelKey: 'navInvoicing',     descKey: 'navInvoicingDesc',     icon: DollarSign },
 
   // ── Analytics ──────────────────────────────────────────────────────
   { id: 'kpis',         labelKey: 'navKpis',         descKey: 'navKpisDesc',         icon: BarChart3,     group: 'Analytics' },
@@ -132,6 +140,10 @@ export default function Home() {
   const [sharedQuotations, setSharedQuotations] = useState<Quotation[]>([]);
   const [sharedAppointments, setSharedAppointments] = useState<Appointment[]>([]);
   const [sharedVehiclesInService, setSharedVehiclesInService] = useState<VehicleInService[]>([]);
+  const [sharedCompletedJobs, setSharedCompletedJobs] = useState<any[]>([]);
+  const [sharedInvoices, setSharedInvoices] = useState<Invoice[]>(SAMPLE_INVOICES);
+  const [sharedTransactions, setSharedTransactions] = useState<AccountingTransaction[]>([]);
+  const [pendingInspectionAppointment, setPendingInspectionAppointment] = useState<Appointment | null>(null);
 
   const fetchCustomers = async () => {
     try {
@@ -148,25 +160,25 @@ export default function Home() {
   const fetchAllData = async () => {
     try {
       const [customers, vehicles, parts, packs, inspections, jobs, quotations, appointments, inService] = await Promise.all([
-        fetch('/api/crm-customers').then(r => r.json()).catch(() => []),
-        fetch('/api/vehicles').then(r => r.json()).catch(() => []),
-        fetch('/api/parts').then(r => r.json()).catch(() => []),
-        fetch('/api/maintenance-packs').then(r => r.json()).catch(() => []),
-        fetch('/api/inspections').then(r => r.json()).catch(() => []),
-        fetch('/api/jobs').then(r => r.json()).catch(() => []),
-        fetch('/api/quotations').then(r => r.json()).catch(() => []),
-        fetch('/api/appointments').then(r => r.json()).catch(() => []),
-        fetch('/api/vehicles-in-service').then(r => r.json()).catch(() => []),
+        fetch('/api/crm-customers').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
+        fetch('/api/vehicles').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
+        fetch('/api/parts').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
+        fetch('/api/maintenance-packs').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
+        fetch('/api/inspections').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
+        fetch('/api/jobs').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
+        fetch('/api/quotations').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
+        fetch('/api/appointments').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
+        fetch('/api/vehicles-in-service').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
       ]);
-      setCrmCustomers(customers);
-      setSharedVehicles(vehicles);
-      setSharedParts(parts);
-      setSharedMaintenancePacks(packs);
-      setSharedInspections(inspections);
-      setSharedJobs(jobs);
-      setSharedQuotations(quotations);
-      setSharedAppointments(appointments);
-      setSharedVehiclesInService(inService);
+      setCrmCustomers(customers ?? []);
+      setSharedVehicles(vehicles ?? []);
+      setSharedParts(parts ?? []);
+      setSharedMaintenancePacks(packs ?? []);
+      setSharedInspections(inspections ?? []);
+      setSharedJobs(jobs ?? []);
+      setSharedQuotations(quotations ?? []);
+      setSharedAppointments(appointments ?? []);
+      setSharedVehiclesInService(inService ?? []);
     } catch (err) {
       console.error('Failed to fetch data', err);
     }
@@ -207,6 +219,22 @@ export default function Home() {
   };
 
   const refreshData = () => { fetchCustomers(); };
+
+  const postTransaction = (reference: string, description: string, date: string, entries: JournalEntry[]) => {
+    const { totalDebit, totalCredit } = validateTransaction(entries);
+    const tx: AccountingTransaction = {
+      id: Date.now(),
+      date,
+      reference,
+      description,
+      entries,
+      totalDebit,
+      totalCredit,
+      status: 'posted',
+      createdBy: 'System',
+    };
+    setSharedTransactions(prev => [...prev, tx]);
+  };
 
   // Advanced Reports Data with Multiple Sheets
   const comprehensiveReport = {
@@ -448,7 +476,16 @@ export default function Home() {
             vehicles={sharedVehicles}
             onCustomersChange={(customers) => {
               setCrmCustomers(customers);
-              fetch('/api/crm-customers', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(customers) });
+              fetch('/api/crm-customers', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(customers) })
+                .then(async r => {
+                  const text = await r.text();
+                  if (!r.ok) {
+                    console.error('Customer save error:', r.status, text);
+                    alert('Error saving customer: ' + text);
+                    return;
+                  }
+                })
+                .catch(e => console.error('Customer save failed:', e));
             }}
             onVehiclesChange={(vehicles) => {
               setSharedVehicles(vehicles);
@@ -466,10 +503,17 @@ export default function Home() {
                 })
                 .catch(e => console.error('Appointment save failed:', e));
             }}
-            onVehicleInService={v => setSharedVehiclesInService(prev => [v, ...prev])}
+            onVehicleInService={v => {
+              const updated = [v, ...sharedVehiclesInService];
+              setSharedVehiclesInService(updated);
+              fetch('/api/vehicles-in-service', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(updated) });
+            }}
             maintenancePacks={sharedMaintenancePacks}
             parts={sharedParts}
-            onInspectionRequested={() => setActiveView('inspection')}
+            onInspectionRequested={(apt) => {
+              setPendingInspectionAppointment(apt);
+              setActiveView('inspection');
+            }}
           />
         );
 
@@ -504,21 +548,56 @@ export default function Home() {
             onQuotationsChange={(quotations) => {
               setSharedQuotations(quotations);
               fetch('/api/quotations', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(quotations) })
-                .then(r => r.json())
-                .then(data => data.error && console.error('Quotation save error:', data.error))
+                .then(async r => {
+                  const text = await r.text();
+                  if (!r.ok) {
+                    console.error('Quotation API error:', r.status, text);
+                    return;
+                  }
+                  try {
+                    const data = JSON.parse(text);
+                    if (data?.error) console.error('Quotation save error:', data.error);
+                  } catch (e) {
+                    console.error('Quotation response parse error:', e);
+                  }
+                })
                 .catch(e => console.error('Quotation save failed:', e));
             }}
-            onVehicleInService={v => setSharedVehiclesInService(prev => [v, ...prev])}
+            onVehicleInService={v => {
+              const updated = [v, ...sharedVehiclesInService];
+              setSharedVehiclesInService(updated);
+              fetch('/api/vehicles-in-service', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(updated) });
+            }}
             vehiclesInService={sharedVehiclesInService}
             onVehiclesInServiceChange={(inService) => {
               setSharedVehiclesInService(inService);
               fetch('/api/vehicles-in-service', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(inService) });
             }}
+            initialAppointment={pendingInspectionAppointment ?? undefined}
+            autoOpenForm={pendingInspectionAppointment !== null}
           />
         );
 
       case 'clocking':
-        return <ClockingSystem />;
+        return (
+          <ClockingSystem
+            vehiclesInService={sharedVehiclesInService}
+            jobs={sharedJobs}
+            quotations={sharedQuotations}
+            onClockingData={(clockingData) => {
+              // Save clocking data - future integration with invoice
+              console.log('Clocking data:', clockingData);
+              fetch('/api/clocking', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(clockingData),
+              })
+                .then(r => r.json())
+                .then(data => console.log('Clocking saved:', data))
+                .catch(e => console.error('Clocking save failed:', e));
+            }}
+          />
+        );
 
       case 'customers':
         return (
@@ -534,6 +613,8 @@ export default function Home() {
               fetch('/api/vehicles', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(vehicles) });
             }}
             serviceRecords={SAMPLE_SERVICE_RECORDS}
+            appointments={sharedAppointments}
+            jobs={sharedJobs}
           />
         );
 
@@ -559,7 +640,34 @@ export default function Home() {
             }}
             maintenancePacks={sharedMaintenancePacks}
             parts={sharedParts}
+            jobs={sharedJobs}
             onJobCreated={job => setSharedJobs(prev => [job, ...prev])}
+            onJobCompleted={(completedJob) => {
+              // Atomic transaction: Remove from in-service AND save completed job in a single operation
+              const updatedInService = sharedVehiclesInService.filter(v => v.jobNumber !== completedJob.jobNumber);
+
+              setSharedCompletedJobs(prev => [completedJob, ...prev]);
+              setSharedVehiclesInService(updatedInService);
+
+              console.log('Job completed and moved to Completed Jobs:', completedJob);
+
+              // Single API call for the collection transition (handles both removal and completion)
+              fetch('/api/job-collection-completion', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  completedJob,
+                  vehiclesInServiceAfterRemoval: updatedInService
+                })
+              })
+                .catch(err => {
+                  // Rollback on failure
+                  console.error('Failed to complete job collection:', err);
+                  setSharedVehiclesInService(sharedVehiclesInService);
+                  setSharedCompletedJobs(prev => prev.filter(j => j.jobNumber !== completedJob.jobNumber));
+                  alert('Error: Could not complete job transition. Please try again.');
+                });
+            }}
             existingJobsCount={sharedJobs.length}
           />
         );
@@ -608,8 +716,19 @@ export default function Home() {
             onQuotationsChange={(quotations) => {
               setSharedQuotations(quotations);
               fetch('/api/quotations', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(quotations) })
-                .then(r => r.json())
-                .then(data => data.error && console.error('Quotation save error:', data.error))
+                .then(async r => {
+                  const text = await r.text();
+                  if (!r.ok) {
+                    console.error('Quotation API error:', r.status, text);
+                    return;
+                  }
+                  try {
+                    const data = JSON.parse(text);
+                    if (data?.error) console.error('Quotation save error:', data.error);
+                  } catch (e) {
+                    console.error('Quotation response parse error:', e);
+                  }
+                })
                 .catch(e => console.error('Quotation save failed:', e));
             }}
             jobs={sharedJobs}
@@ -625,6 +744,25 @@ export default function Home() {
 
       case 'accounting':
         return <ChartOfAccounts />;
+
+      case 'completed-jobs':
+        return (
+          <CompletedJobs
+            completedJobs={sharedCompletedJobs}
+            onJobsChange={(jobs) => setSharedCompletedJobs(jobs)}
+            jobs={sharedJobs}
+            onInvoiceCreated={(fullJob) => {
+              const invoiceNumber = generateInvoiceNumber(sharedInvoices.length);
+              const invoice = convertJobToInvoice(fullJob, invoiceNumber);
+              setSharedInvoices(prev => [...prev, invoice]);
+              postTransaction(invoice.invoiceNumber, `Invoice - ${invoice.customerName}`, invoice.date, generateEntriesFromInvoice(invoice));
+              setSharedJobs(prev => prev.map(j => j.jobNumber === fullJob.jobNumber ? { ...j, status: 'invoiced' as const } : j));
+            }}
+          />
+        );
+
+      case 'invoicing':
+        return <CustomerInvoicing />;
 
       case 'fleet':
         return <FleetManagement />;

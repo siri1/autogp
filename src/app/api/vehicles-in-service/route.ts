@@ -19,14 +19,54 @@ export async function POST(req: Request) {
   if (!process.env.DATABASE_URL) return NextResponse.json({ ok: true });
   try {
     const items = await req.json();
+
+    // Validate is array
+    if (!Array.isArray(items)) {
+      return NextResponse.json(
+        { error: 'Request body must be an array of vehicles' },
+        { status: 400 }
+      );
+    }
+
+    // Validate required fields
+    const invalid = items.filter((v: any) => !v.jobNumber || !v.plate || !v.make || !v.model);
+    if (invalid.length > 0) {
+      return NextResponse.json(
+        {
+          error: `${invalid.length} vehicles missing required fields: jobNumber, plate, make, model`,
+          invalidCount: invalid.length
+        },
+        { status: 400 }
+      );
+    }
+
     const prisma = createPrisma();
-    await prisma.$transaction([
-      prisma.vehicleInService.deleteMany(),
-      prisma.vehicleInService.createMany({ data: items }),
-    ]);
+
+    // Upsert instead of delete-all - preserve existing records
+    let created = 0, updated = 0;
+
+    for (const vis of items) {
+      const existing = await prisma.vehicleInService.findFirst({
+        where: { jobNumber: vis.jobNumber }
+      });
+
+      if (existing) {
+        await prisma.vehicleInService.update({
+          where: { id: existing.id },
+          data: vis
+        });
+        updated++;
+      } else {
+        await prisma.vehicleInService.create({ data: vis });
+        created++;
+      }
+    }
+
     await prisma.$disconnect();
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, created, updated });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    const errorMsg = e instanceof Error ? e.message : String(e);
+    console.error('Vehicles in service POST error:', errorMsg);
+    return NextResponse.json({ error: errorMsg }, { status: 500 });
   }
 }

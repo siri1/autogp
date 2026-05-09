@@ -17,15 +17,57 @@ export async function GET() {
 export async function POST(req: Request) {
   if (!process.env.DATABASE_URL) return NextResponse.json({ ok: true });
   try {
-    const items = await req.json();
+    const jobData = await req.json();
     const prisma = createPrisma();
-    await prisma.$transaction([
-      prisma.job.deleteMany(),
-      prisma.job.createMany({ data: items }),
-    ]);
+
+    // Validate required fields
+    if (!jobData.jobNumber || !jobData.customerId || !jobData.customerName) {
+      await prisma.$disconnect();
+      return NextResponse.json(
+        { error: 'Missing required fields: jobNumber, customerId, customerName' },
+        { status: 400 }
+      );
+    }
+
+    // Check customer account status - prevent jobs if suspended
+    const customerAccount = await prisma.customerAccount.findUnique({
+      where: { customerId: jobData.customerId }
+    });
+
+    if (customerAccount?.accountStatus === 'SUSPENDED') {
+      await prisma.$disconnect();
+      return NextResponse.json(
+        { error: 'Cannot create job: Customer account is suspended. Credit limit exceeded.' },
+        { status: 403 }
+      );
+    }
+
+    // Check for existing job with same jobNumber (duplicate prevention)
+    const existingJob = await prisma.job.findUnique({
+      where: { jobNumber: jobData.jobNumber }
+    });
+
+    if (existingJob) {
+      await prisma.$disconnect();
+      return NextResponse.json(
+        { error: 'Job with this job number already exists' },
+        { status: 409 }
+      );
+    }
+
+    // Create job with default cardStatus
+    const job = await prisma.job.create({
+      data: {
+        ...jobData,
+        cardStatus: jobData.cardStatus || 'CHECKED_IN'
+      }
+    });
+
     await prisma.$disconnect();
-    return NextResponse.json({ ok: true });
+    return NextResponse.json(job, { status: 201 });
   } catch (e) {
-    return NextResponse.json({ error: String(e) }, { status: 500 });
+    const errorMsg = e instanceof Error ? e.message : String(e);
+    console.error('Job POST error:', errorMsg);
+    return NextResponse.json({ error: errorMsg }, { status: 500 });
   }
 }

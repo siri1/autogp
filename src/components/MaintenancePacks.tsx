@@ -1,5 +1,6 @@
 "use client";
 
+import { generateSafeId } from '@/lib/id-utils';
 import { useState } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -55,7 +56,7 @@ const fmt = (n: number) =>
   n.toLocaleString('pt-AO', { minimumFractionDigits: 0 }) + ' AOA';
 
 const emptyTask = (): LabourTask => ({
-  id: Date.now() + Math.random(),
+  id: generateSafeId(),
   description: '',
   estimatedHours: 0.5,
   rate: 5000,
@@ -175,7 +176,7 @@ export default function MaintenancePacks({ packs, onPacksChange }: MaintenancePa
       ));
     } else {
       const newPack: MaintenancePack = {
-        id: Date.now(),
+        id: generateSafeId(),
         packNumber: generatePackNumber(packs.length),
         name: editingPack.name!,
         description: editingPack.description ?? '',

@@ -8,8 +8,10 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogFooter,
 } from '@/components/ui/dialog';
 import {
   Calendar,
@@ -35,6 +37,7 @@ import {
   Package,
 } from 'lucide-react';
 import { quickExcelExport } from '@/lib/advanced-excel-export';
+import { generateSafeId } from '@/lib/id-utils';
 import { type CRMCustomer, fullName } from '@/lib/crm-data';
 import { type MaintenancePack } from '@/lib/maintenance-packs';
 import { type VehicleInspection } from '@/lib/vehicle-inspection';
@@ -78,7 +81,7 @@ export interface Appointment {
   assignedTechnicianName?: string;
   serviceAdvisorId?: number;
   serviceAdvisorName?: string;
-  status: 'scheduled' | 'in-progress' | 'completed' | 'no-show' | 'cancelled';
+  status: 'scheduled' | 'confirmed' | 'checked-in' | 'in-progress' | 'completed' | 'no-show' | 'cancelled';
   bayNumber?: number;
   estimatedCost?: number;
   notes?: string;
@@ -163,6 +166,13 @@ const SERVICE_ADVISORS = [
   { id: 4, name: 'Ana Lopes' },
 ];
 
+const TECHNICIANS = [
+  { id: 1, name: 'Mike Rodriguez' },
+  { id: 2, name: 'Sarah Chen' },
+  { id: 3, name: 'David Nkosi' },
+  { id: 4, name: 'Sofia Pereira' },
+];
+
 // Fallback used only when no maintenance packs are configured
 const FALLBACK_SERVICE_TYPES = [
   'Oil Change', 'Brake Service', 'Tire Service', 'Engine Diagnostic',
@@ -179,6 +189,11 @@ const TIME_SLOTS = [
 
 const fmt = (n: number) => `${n.toLocaleString('pt-AO', { minimumFractionDigits: 2 })} Kz`;
 const today = () => new Date().toISOString().split('T')[0];
+const getTodayMinusOffset = (days: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return d.toISOString().split('T')[0];
+};
 const newItem = (id: number, isLabor: boolean): QuotationItem => ({
   id, description: '', quantity: 1, unitPrice: 0, total: 0, isLabor,
   ...(isLabor ? { estimatedHours: 1 } : { partNumber: '' }),
@@ -196,6 +211,7 @@ interface AppointmentBookingProps {
   onVehicleInService?: (vehicle: VehicleInService) => void;
   maintenancePacks?: MaintenancePack[];
   parts?: Part[];
+  quotations?: Quotation[];
   onInspectionRequested?: (appointment: Appointment) => void;
 }
 
@@ -211,6 +227,7 @@ export default function AppointmentBooking({
   onVehicleInService,
   maintenancePacks = [],
   parts = [],
+  quotations: externalQuotations = [],
   onInspectionRequested,
 }: AppointmentBookingProps) {
   const { t, language } = useLanguage();
@@ -227,10 +244,14 @@ export default function AppointmentBooking({
 
   // Sync external appointments to internal state so new appointments include all previous ones
   useEffect(() => {
-    if (externalAppointments && externalAppointments.length > 0) {
+    if (externalAppointments) {
       setInternalAppointments(externalAppointments);
     }
   }, [externalAppointments]);
+
+  // Today's appointments view mode (list vs diary)
+  const [todayViewMode, setTodayViewMode] = useState<'list' | 'diary'>('list');
+  const [diaryWeekStart, setDiaryWeekStart] = useState(getTodayMinusOffset(0));
 
   // History view enhancements
   type HistorySortKey = 'date-desc' | 'date-asc' | 'customer-az' | 'status' | 'cost-high' | 'cost-low';
@@ -264,6 +285,14 @@ export default function AppointmentBooking({
   // Inspection modal state
   const [showInspectionModal, setShowInspectionModal] = useState(false);
   const [inspectionApt, setInspectionApt] = useState<Appointment | null>(null);
+
+  // Check-In modal state
+  const [showCheckInDialog, setShowCheckInDialog] = useState(false);
+  const [checkInApt, setCheckInApt] = useState<Appointment | null>(null);
+  const [checkInMileage, setCheckInMileage] = useState('');
+  const [checkInFuel, setCheckInFuel] = useState('1/2');
+  const [lastMileage, setLastMileage] = useState<number | null>(null);
+  const [isExistingVehicle, setIsExistingVehicle] = useState(false);
 
   const [newAppointment, setNewAppointment] = useState<Partial<Appointment>>({
     date: today(), time: '09:00', duration: 2, status: 'scheduled',
@@ -336,7 +365,7 @@ export default function AppointmentBooking({
   const createVehicle = () => {
     if (!pickedCustomer) return;
     const v: Vehicle = {
-      id: Date.now(),
+      id: generateSafeId(),
       plate: newVehicleForm.plate.toUpperCase(),
       vin: '',
       make: newVehicleForm.make,
@@ -362,17 +391,27 @@ export default function AppointmentBooking({
     return fullName(c).toLowerCase().includes(q) || c.phone.includes(q) || c.email.toLowerCase().includes(q) || (c.company ?? '').toLowerCase().includes(q);
   });
 
-  const customerVehicles = pickedCustomer ? vehicles.filter(v => v.ownerId === pickedCustomer.id) : [];
+  const approvedQuotationPlates = new Set(
+    externalQuotations
+      .filter(q => q.status === 'approved')
+      .map(q => q.vehiclePlate)
+  );
+
+  const customerVehicles = pickedCustomer && Array.isArray(vehicles)
+    ? vehicles.filter(v => v.ownerId === pickedCustomer.id && !approvedQuotationPlates.has(v.plate))
+    : [];
 
   // ── Status badge ──────────────────────────────────────────────────────────
 
   const getStatusBadge = (status: Appointment['status']) => {
     const configs: Record<string, { bg: string; text: string; Icon: any }> = {
-      scheduled:  { bg: 'bg-blue-100',    text: 'text-blue-800',    Icon: Clock },
+      scheduled:   { bg: 'bg-blue-100',    text: 'text-blue-800',    Icon: Clock },
+      confirmed:   { bg: 'bg-indigo-100',  text: 'text-indigo-800',  Icon: CheckCircle },
+      'checked-in': { bg: 'bg-yellow-100', text: 'text-yellow-800', Icon: AlertCircle },
       'in-progress': { bg: 'bg-orange-100',  text: 'text-orange-800',  Icon: AlertCircle },
-      completed:  { bg: 'bg-emerald-100', text: 'text-emerald-800', Icon: CheckCircle },
-      'no-show':  { bg: 'bg-gray-100',    text: 'text-gray-800',    Icon: XCircle },
-      cancelled:  { bg: 'bg-red-100',     text: 'text-red-800',     Icon: XCircle },
+      completed:   { bg: 'bg-emerald-100', text: 'text-emerald-800', Icon: CheckCircle },
+      'no-show':   { bg: 'bg-gray-100',    text: 'text-gray-800',    Icon: XCircle },
+      cancelled:   { bg: 'bg-red-100',     text: 'text-red-800',     Icon: XCircle },
     };
     const cfg = configs[status];
     const Icon = cfg.Icon;
@@ -392,12 +431,12 @@ export default function AppointmentBooking({
 
   const saveAppointment = () => {
     const apt: Appointment = {
-      id: Date.now(),
+      id: generateSafeId(),
       appointmentNumber: generateAppointmentNumber(),
       date: newAppointment.date!,
       time: newAppointment.time!,
       duration: newAppointment.duration!,
-      customerId: Date.now(),
+      customerId: pickedCustomer?.id ?? generateSafeId(),
       customerName: newAppointment.customerName!,
       customerPhone: newAppointment.customerPhone!,
       customerEmail: newAppointment.customerEmail,
@@ -406,6 +445,8 @@ export default function AppointmentBooking({
       vehiclePlate: newAppointment.vehiclePlate!,
       serviceType: newAppointment.serviceType!,
       description: newAppointment.description!,
+      assignedTechnicianId: newAppointment.assignedTechnicianId,
+      assignedTechnicianName: newAppointment.assignedTechnicianName,
       status: 'scheduled',
       estimatedCost: newAppointment.estimatedCost,
       bayNumber: newAppointment.bayNumber,
@@ -414,6 +455,52 @@ export default function AppointmentBooking({
       serviceAdvisorName: newAppointment.serviceAdvisorName,
       createdDate: today(),
     };
+
+    // Persist vehicle to CRM if it doesn't exist or update association
+    if (pickedCustomer && pickedVehicle) {
+      const existingVehicle = vehicles.find(v => v.plate === pickedVehicle.plate);
+
+      if (existingVehicle) {
+        // Vehicle exists, ensure it's associated with this customer
+        if (existingVehicle.ownerId !== pickedCustomer.id) {
+          onVehiclesChange?.([
+            ...vehicles.map(v =>
+              v.plate === pickedVehicle.plate
+                ? {
+                    ...v,
+                    ownerId: pickedCustomer.id,
+                    ownerName: newAppointment.customerName!,
+                    ownerPhone: newAppointment.customerPhone!,
+                    ownerEmail: newAppointment.customerEmail || '',
+                  }
+                : v
+            ),
+          ]);
+        }
+      } else {
+        // Vehicle doesn't exist, create it and associate with customer
+        const newVehicle: Vehicle = {
+          id: generateSafeId(),
+          plate: pickedVehicle.plate,
+          vin: pickedVehicle.vin || '',
+          make: pickedVehicle.make,
+          model: pickedVehicle.model,
+          year: pickedVehicle.year,
+          color: pickedVehicle.color || '',
+          engineType: pickedVehicle.engineType || '',
+          transmission: pickedVehicle.transmission || '',
+          currentMileage: pickedVehicle.currentMileage || 0,
+          ownerId: pickedCustomer.id,
+          ownerName: newAppointment.customerName!,
+          ownerPhone: newAppointment.customerPhone!,
+          ownerEmail: newAppointment.customerEmail || '',
+          firstRegistered: today(),
+          notes: `Added via appointment ${apt.appointmentNumber}`,
+        };
+        onVehiclesChange?.([newVehicle, ...vehicles]);
+      }
+    }
+
     setAppointments(prev => [apt, ...prev]);
     setShowNewAppointmentDialog(false);
     setNewAppointment({ date: today(), time: '09:00', duration: 2, status: 'scheduled' });
@@ -424,6 +511,63 @@ export default function AppointmentBooking({
     setAppointments(prev => prev.map(apt =>
       apt.id === id ? { ...apt, status } : apt
     ));
+  };
+
+  const handleConfirm = (apt: Appointment) => {
+    updateAppointmentStatus(apt.id, 'confirmed');
+  };
+
+  const handleCheckIn = async (apt: Appointment) => {
+    setCheckInApt(apt);
+    setCheckInMileage('');
+    setCheckInFuel('1/2');
+
+    // Load vehicle data from database
+    try {
+      const res = await fetch(`/api/vehicle-checkin?plate=${encodeURIComponent(apt.vehiclePlate)}`);
+      const data = await res.json();
+      if (data.found && data.currentMileage !== null) {
+        setLastMileage(data.currentMileage);
+        setIsExistingVehicle(true);
+      } else {
+        setLastMileage(null);
+        setIsExistingVehicle(false);
+      }
+    } catch (e) {
+      console.error('Failed to load vehicle data:', e);
+      setLastMileage(null);
+      setIsExistingVehicle(false);
+    }
+
+    setShowCheckInDialog(true);
+  };
+
+  const completeCheckIn = async () => {
+    if (!checkInApt || !checkInMileage) return;
+
+    // Save vehicle mileage to database
+    try {
+      await fetch('/api/vehicle-checkin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          plate: checkInApt.vehiclePlate,
+          make: checkInApt.vehicleMake,
+          model: checkInApt.vehicleModel,
+          mileage: parseInt(checkInMileage, 10),
+          ownerId: checkInApt.customerId,
+          ownerName: checkInApt.customerName,
+          ownerPhone: checkInApt.customerPhone,
+          ownerEmail: checkInApt.customerEmail,
+        }),
+      });
+    } catch (e) {
+      console.error('Failed to save vehicle mileage:', e);
+    }
+
+    updateAppointmentStatus(checkInApt.id, 'checked-in');
+    onInspectionRequested?.(checkInApt);
+    setShowCheckInDialog(false);
   };
 
   const handleRebook = (apt: Appointment) => {
@@ -437,7 +581,7 @@ export default function AppointmentBooking({
     if (!rebookApt || !rebookDate) return;
     const newApt: Appointment = {
       ...rebookApt,
-      id: Date.now(),
+      id: generateSafeId(),
       appointmentNumber: `APT-${Date.now().toString().slice(-6)}`,
       date: rebookDate,
       time: rebookTime,
@@ -480,12 +624,19 @@ export default function AppointmentBooking({
   const todayStr = today();
 
   const todayApts = appointments
-    .filter(apt => apt.date === todayStr)
+    .filter(apt => apt.date === todayStr && !apt.walkAroundInspectionId)
     .sort((a, b) => a.time.localeCompare(b.time));
 
   const historyApts = appointments
     .filter(apt => {
-      if (apt.date >= todayStr) return false;
+      // Skip appointments with walk-around inspections (they're preliminary)
+      if (apt.walkAroundInspectionId) return false;
+
+      // Show past appointments, OR completed/in-progress/no-show appointments regardless of date
+      const isPastApt = apt.date < todayStr;
+      const isCompletedWork = ['completed', 'in-progress', 'no-show', 'cancelled'].includes(apt.status);
+      if (!isPastApt && !isCompletedWork) return false;
+
       if (dateFrom && apt.date < dateFrom) return false;
       if (dateTo && apt.date > dateTo) return false;
       const q = searchTerm.toLowerCase();
@@ -540,7 +691,7 @@ export default function AppointmentBooking({
     } else {
       const jobNum = generateJobNumber(Object.keys(jobCards).length);
       setEditingJob({
-        id: Date.now(),
+        id: generateSafeId(),
         jobNumber: jobNum,
         customerId: apt.customerId,
         customerName: apt.customerName,
@@ -563,7 +714,7 @@ export default function AppointmentBooking({
 
   const addJobItem = (isLabor: boolean) => {
     if (!editingJob) return;
-    const id = Date.now();
+    const id = generateSafeId();
     setEditingJob(prev => prev ? { ...prev, items: [...prev.items, newItem(id, isLabor)] } : prev);
   };
 
@@ -596,7 +747,7 @@ export default function AppointmentBooking({
     if (isNew && onVehicleInService) {
       const vehicle = vehicles.find(v => v.plate === activeJobApt.vehiclePlate);
       onVehicleInService({
-        id: Date.now(),
+        id: generateSafeId(),
         jobNumber: editingJob.jobNumber,
         plate: activeJobApt.vehiclePlate,
         make: activeJobApt.vehicleMake,
@@ -641,7 +792,7 @@ export default function AppointmentBooking({
       const qtNum = generateQuotationNumber(Object.keys(quotations).length);
       const validUntil = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
       setEditingQuotation({
-        id: Date.now(),
+        id: generateSafeId(),
         quotationNumber: qtNum,
         date: today(),
         validUntil,
@@ -802,11 +953,11 @@ export default function AppointmentBooking({
 
   // ── Totals block ──────────────────────────────────────────────────────────
 
-  const TotalsBlock = ({ subtotal, vatAmount, total }: { subtotal: number; vatAmount: number; total: number }) => (
+  const TotalsBlock = ({ subtotal, vatAmount, total }: { subtotal?: number; vatAmount?: number; total?: number }) => (
     <div className="border-t pt-3 space-y-1 text-sm text-right">
-      <div className="flex justify-between text-slate-600"><span>Subtotal</span><span>{fmt(subtotal)}</span></div>
-      <div className="flex justify-between text-slate-600"><span>VAT (14%)</span><span>{fmt(vatAmount)}</span></div>
-      <div className="flex justify-between font-bold text-slate-900 text-base border-t pt-2 mt-1"><span>Total</span><span>{fmt(total)}</span></div>
+      <div className="flex justify-between text-slate-600"><span>Subtotal</span><span>{fmt(subtotal ?? 0)}</span></div>
+      <div className="flex justify-between text-slate-600"><span>VAT (14%)</span><span>{fmt(vatAmount ?? 0)}</span></div>
+      <div className="flex justify-between font-bold text-slate-900 text-base border-t pt-2 mt-1"><span>Total</span><span>{fmt(total ?? 0)}</span></div>
     </div>
   );
 
@@ -828,29 +979,119 @@ export default function AppointmentBooking({
           </Button>
       </div>
 
-      {/* Today's Appointments */}
+      {/* Today's Appointments & Workshop Diary */}
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
               <CardTitle className="flex items-center gap-2">
                 <Clock className="h-5 w-5 text-blue-600" />
-                Today — {new Date(todayStr + 'T12:00:00').toLocaleDateString('pt-AO', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                {todayViewMode === 'diary'
+                  ? `Workshop Diary — Week of ${new Date(diaryWeekStart + 'T12:00:00').toLocaleDateString('pt-AO', { day: 'numeric', month: 'short' })}`
+                  : `Today — ${new Date(todayStr + 'T12:00:00').toLocaleDateString('pt-AO', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}`
+                }
               </CardTitle>
               <CardDescription>
-                {todayApts.length} appointment{todayApts.length !== 1 ? 's' : ''} scheduled
+                {todayViewMode === 'diary' ? 'Weekly schedule grid' : `${todayApts.length} appointment${todayApts.length !== 1 ? 's' : ''} scheduled`}
               </CardDescription>
+            </div>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant={todayViewMode === 'list' ? 'default' : 'outline'}
+                onClick={() => setTodayViewMode('list')}
+              >
+                List
+              </Button>
+              <Button
+                size="sm"
+                variant={todayViewMode === 'diary' ? 'default' : 'outline'}
+                onClick={() => setTodayViewMode('diary')}
+              >
+                Diary
+              </Button>
             </div>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
-          {todayApts.length === 0 ? (
-            <div className="text-center py-12 text-slate-400">
-              <Calendar className="h-12 w-12 mx-auto mb-3 opacity-30" />
-              <p>No appointments scheduled for today</p>
+          {todayViewMode === 'diary' ? (
+            // ── Workshop Diary Grid ──
+            <div className="overflow-x-auto">
+              <div className="min-w-max">
+                {/* Technician columns header */}
+                <div className="flex gap-0 border-b border-slate-300">
+                  <div className="w-24 pb-2 font-semibold text-sm text-slate-700 border-r border-slate-300">Time</div>
+                  {TECHNICIANS.map(tech => (
+                    <div key={tech.id} className="w-40 pb-2 font-semibold text-sm text-slate-700 border-r border-slate-300 px-2 text-center">
+                      {tech.name}
+                    </div>
+                  ))}
+                  <div className="w-40 pb-2 font-semibold text-sm text-slate-700 px-2 text-center">Unassigned</div>
+                </div>
+                {/* Time slots */}
+                {Array.from({ length: 23 }, (_, i) => {
+                  const hour = 7 + i;
+                  const slotStart = `${String(hour).padStart(2, '0')}:00`;
+                  return (
+                    <div key={hour} className="flex gap-0 border-b border-slate-200 hover:bg-blue-50">
+                      <div className="w-24 py-8 text-xs text-slate-600 border-r border-slate-300 px-2 font-mono">{slotStart}</div>
+                      {TECHNICIANS.map(tech => {
+                        const techApts = appointments.filter(apt =>
+                          apt.assignedTechnicianName === tech.name &&
+                          apt.date === diaryWeekStart &&
+                          parseInt(apt.time.split(':')[0]) <= hour &&
+                          parseInt(apt.time.split(':')[0]) + apt.duration > hour
+                        );
+                        return (
+                          <div
+                            key={tech.id}
+                            className="w-40 py-2 border-r border-slate-300 px-2 relative"
+                            style={{ height: '32px' }}
+                          >
+                            {techApts.map(apt => (
+                              <div
+                                key={apt.id}
+                                className="text-xs bg-blue-200 p-1 rounded border border-blue-400 cursor-pointer hover:bg-blue-300"
+                                onClick={() => setActiveJobApt(apt)}
+                              >
+                                {apt.customerName.split(' ')[0]}
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })}
+                      <div className="w-40 py-2 px-2 relative" style={{ height: '32px' }}>
+                        {appointments
+                          .filter(apt =>
+                            !apt.assignedTechnicianName &&
+                            apt.date === diaryWeekStart &&
+                            parseInt(apt.time.split(':')[0]) <= hour &&
+                            parseInt(apt.time.split(':')[0]) + apt.duration > hour
+                          )
+                          .map(apt => (
+                            <div
+                              key={apt.id}
+                              className="text-xs bg-gray-200 p-1 rounded border border-gray-400 cursor-pointer hover:bg-gray-300"
+                              onClick={() => setActiveJobApt(apt)}
+                            >
+                              {apt.customerName.split(' ')[0]}
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           ) : (
-            todayApts.map(apt => {
+            // ── List View ──
+            todayApts.length === 0 ? (
+              <div className="text-center py-12 text-slate-400">
+                <Calendar className="h-12 w-12 mx-auto mb-3 opacity-30" />
+                <p>No appointments scheduled for today</p>
+              </div>
+            ) : (
+              todayApts.map(apt => {
               const jobCard = jobCards[apt.id];
               const quotation = quotations[apt.id];
               return (
@@ -936,10 +1177,15 @@ export default function AppointmentBooking({
                         </div>
                       </div>
                       <div className="flex flex-col gap-2 shrink-0">
-                        {apt.status === 'scheduled' && (
+                        {(apt.status === 'scheduled' || apt.status === 'confirmed') && (
                           <>
-                            <Button onClick={() => startInspection(apt)} size="sm" className="bg-teal-600 hover:bg-teal-700 text-white">
-                              <ClipboardList className="h-4 w-4 mr-1" />Start Inspection
+                            {apt.status === 'scheduled' && (
+                              <Button onClick={() => handleConfirm(apt)} size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white">
+                                <CheckCircle className="h-4 w-4 mr-1" />Confirm
+                              </Button>
+                            )}
+                            <Button onClick={() => handleCheckIn(apt)} size="sm" className="bg-teal-600 hover:bg-teal-700 text-white">
+                              <ClipboardList className="h-4 w-4 mr-1" />Check In
                             </Button>
                             <Button onClick={() => handleRebook(apt)} size="sm" variant="outline" className="text-blue-600 border-blue-200 hover:bg-blue-50">
                               <Calendar className="h-4 w-4 mr-1" />Rebook
@@ -966,331 +1212,7 @@ export default function AppointmentBooking({
                 </Card>
               );
             })
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Appointment History */}
-      <Card>
-        <CardHeader>
-          {/* Row 1: Title + View Mode Toggle + Export */}
-          <div className="flex items-center justify-between flex-wrap gap-3">
-            <div>
-              <CardTitle>Appointment History</CardTitle>
-              <CardDescription>{historyApts.length} appointment{historyApts.length !== 1 ? 's' : ''}</CardDescription>
-            </div>
-            <Button onClick={exportHistory} variant="outline">
-              <Download className="h-4 w-4 mr-2" />{t.exportExcel}
-            </Button>
-          </div>
-
-          {/* Row 2: Filters */}
-          <div className="flex gap-2 flex-wrap items-center pt-4 border-t border-slate-100">
-            {/* Date From */}
-            <input
-              type="date"
-              value={dateFrom}
-              max={dateTo || todayStr}
-              onChange={e => setDateFrom(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              title="From date"
-            />
-            <span className="text-slate-400 text-sm">–</span>
-            {/* Date To */}
-            <input
-              type="date"
-              value={dateTo}
-              min={dateFrom}
-              max={todayStr}
-              onChange={e => setDateTo(e.target.value)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              title="To date"
-            />
-            {/* Text Search */}
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                placeholder={t.search}
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                className="pl-10 pr-4 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-            {/* Status Filter */}
-            <select
-              value={filterStatus}
-              onChange={e => setFilterStatus(e.target.value)}
-              className="px-4 py-2 border border-slate-300 rounded-lg text-sm"
-            >
-              <option value="all">{t.all}</option>
-              <option value="scheduled">{t.statusPending}</option>
-              <option value="confirmed">{t.aptConfirmed}</option>
-              <option value="in-progress">{t.statusInProgress}</option>
-              <option value="completed">{t.statusCompleted}</option>
-              <option value="cancelled">{t.statusCancelled}</option>
-            </select>
-            {/* Service Type Filter */}
-            <select
-              value={filterServiceType}
-              onChange={e => setFilterServiceType(e.target.value)}
-              className="px-4 py-2 border border-slate-300 rounded-lg text-sm"
-            >
-              <option value="all">All Services</option>
-              {uniqueServiceTypes.map(s => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-            {/* Sort */}
-            <select
-              value={historySort}
-              onChange={e => setHistorySort(e.target.value as HistorySortKey)}
-              className="px-4 py-2 border border-slate-300 rounded-lg text-sm"
-            >
-              <option value="date-desc">Date: Newest first</option>
-              <option value="date-asc">Date: Oldest first</option>
-              <option value="customer-az">Customer: A–Z</option>
-              <option value="status">Status</option>
-              <option value="cost-high">Cost: High to Low</option>
-              <option value="cost-low">Cost: Low to High</option>
-            </select>
-            {/* Clear All Filters Button */}
-            {(dateFrom || dateTo || searchTerm || filterStatus !== 'all' || filterServiceType !== 'all' || historySort !== 'date-desc') && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setDateFrom('');
-                  setDateTo('');
-                  setSearchTerm('');
-                  setFilterStatus('all');
-                  setFilterServiceType('all');
-                  setHistorySort('date-desc');
-                  setExpandedCustomerId(null);
-                }}
-                className="text-red-500 border-red-200 hover:bg-red-50"
-              >
-                <X className="h-3.5 w-3.5 mr-1" />Clear filters
-              </Button>
-            )}
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {historyApts.length === 0 ? (
-            <div className="text-center py-8 text-slate-400">
-              {dateFrom || dateTo
-                ? `No appointments found${dateFrom ? ` from ${new Date(dateFrom + 'T12:00:00').toLocaleDateString('pt-AO')}` : ''}${dateTo ? ` to ${new Date(dateTo + 'T12:00:00').toLocaleDateString('pt-AO')}` : ''}`
-                : 'No previous appointments found'}
-            </div>
-          ) : historyViewMode === 'cards' ? (
-            historyApts.map(apt => {
-              const jobCard = jobCards[apt.id];
-              const quotation = quotations[apt.id];
-              return (
-                <Card key={apt.id} className="border-slate-200">
-                  <CardContent className="p-6">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-3 mb-3 flex-wrap">
-                          <span className="font-mono font-semibold text-blue-600">{apt.appointmentNumber}</span>
-                          <span className="text-xs text-slate-500 font-medium">
-                            {new Date(apt.date + 'T12:00:00').toLocaleDateString('pt-AO', { day: 'numeric', month: 'short', year: 'numeric' })}
-                          </span>
-                          {getStatusBadge(apt.status)}
-                          {jobCard && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-orange-100 text-orange-700 font-medium">
-                              <Wrench className="h-3 w-3" />{jobCard.jobNumber}
-                            </span>
-                          )}
-                          {quotation && (
-                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${
-                              quotation.status === 'approved' ? 'bg-green-100 text-green-700' :
-                              quotation.status === 'sent'     ? 'bg-blue-100 text-blue-700' :
-                              'bg-slate-100 text-slate-600'
-                            }`}>
-                              <FileText className="h-3 w-3" />{quotation.quotationNumber} · {quotation.status}
-                            </span>
-                          )}
-                        </div>
-                        <div className="grid grid-cols-3 gap-4 text-sm">
-                          <div>
-                            <div className="flex items-center gap-2 text-slate-600 mb-2">
-                              <Calendar className="h-4 w-4" />
-                              <span className="font-semibold">{new Date(apt.date + 'T12:00:00').toLocaleDateString('pt-AO')} at {apt.time}</span>
-                            </div>
-                            <div className="flex items-center gap-2 text-slate-600">
-                              <Clock className="h-4 w-4" />
-                              <span>{t.aptDuration}: {apt.duration}h</span>
-                            </div>
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2 text-slate-600 mb-2">
-                              <User className="h-4 w-4" />
-                              <span className="font-semibold">{apt.customerName}</span>
-                            </div>
-                            <div className="flex items-center gap-2 text-slate-600 mb-1">
-                              <Phone className="h-4 w-4" />
-                              <span className="text-xs">{apt.customerPhone}</span>
-                            </div>
-                            {apt.customerEmail && (
-                              <div className="flex items-center gap-2 text-slate-600">
-                                <Mail className="h-4 w-4" />
-                                <span className="text-xs">{apt.customerEmail}</span>
-                              </div>
-                            )}
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-2 text-slate-600 mb-2">
-                              <Car className="h-4 w-4" />
-                              <span className="font-semibold">{apt.vehicleMake} {apt.vehicleModel}</span>
-                            </div>
-                            <div className="text-xs text-slate-600 mb-1">Plate: {apt.vehiclePlate}</div>
-                            <div className="text-xs text-slate-600">Service: {apt.serviceType}</div>
-                          </div>
-                        </div>
-                        <div className="mt-3 flex items-center gap-4 text-sm flex-wrap">
-                          {apt.assignedTechnicianName && (
-                            <span className="text-slate-600">{t.technician}: <strong>{apt.assignedTechnicianName}</strong></span>
-                          )}
-                          {apt.estimatedCost && (
-                            <span className="text-green-600">{t.amount}: <strong>{fmt(apt.estimatedCost)}</strong></span>
-                          )}
-                          {jobCard && (
-                            <span className="text-orange-600">{t.total}: <strong>{fmt(jobCard.total)}</strong></span>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex flex-col gap-2 shrink-0">
-                        {apt.status === 'completed' && jobCards[apt.id] && (
-                          <Button onClick={() => openJobCard(apt)} size="sm" variant="outline" className="text-slate-600">
-                            <Receipt className="h-4 w-4 mr-1" />{t.aptJobCard}
-                          </Button>
-                        )}
-                        {apt.status !== 'cancelled' && (
-                          <Button onClick={() => openQuotation(apt)} size="sm" variant="outline" className="text-purple-600 border-purple-200 hover:bg-purple-50">
-                            <FileText className="h-4 w-4 mr-1" />{t.aptQuotation}
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })
-          ) : (
-            /* Table View */
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 text-slate-500 text-xs uppercase border-b border-slate-200">
-                    <th className="text-left px-3 py-2 w-8">#</th>
-                    <th className="text-left px-3 py-2">Date</th>
-                    <th className="text-left px-3 py-2">Time</th>
-                    <th className="text-left px-3 py-2">Customer</th>
-                    <th className="text-left px-3 py-2">Vehicle / Plate</th>
-                    <th className="text-left px-3 py-2">Service</th>
-                    <th className="text-left px-3 py-2">Technician</th>
-                    <th className="text-left px-3 py-2">Status</th>
-                    <th className="text-right px-3 py-2">Cost</th>
-                    <th className="px-3 py-2 w-24">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {historyApts.map((apt, idx) => {
-                    const jobCard = jobCards[apt.id];
-                    const quotation = quotations[apt.id];
-                    return (
-                      <React.Fragment key={apt.id}>
-                        <tr
-                          className="hover:bg-slate-50 transition-colors cursor-pointer"
-                          onClick={() => setExpandedCustomerId(
-                            expandedCustomerId === apt.customerId ? null : apt.customerId
-                          )}
-                        >
-                          <td className="px-3 py-2 text-slate-400 text-xs">{idx + 1}</td>
-                          <td className="px-3 py-2 font-mono text-xs text-slate-600">
-                            {new Date(apt.date + 'T12:00:00').toLocaleDateString('pt-AO', {
-                              day: 'numeric', month: 'short', year: 'numeric',
-                            })}
-                          </td>
-                          <td className="px-3 py-2 text-slate-600">{apt.time}</td>
-                          <td className="px-3 py-2 font-medium">{apt.customerName}</td>
-                          <td className="px-3 py-2 text-xs">
-                            <span className="text-slate-700">{apt.vehicleMake} {apt.vehicleModel}</span>
-                            <br />
-                            <span className="font-mono text-slate-500">{apt.vehiclePlate}</span>
-                          </td>
-                          <td className="px-3 py-2 text-xs text-slate-600 max-w-[140px] truncate">
-                            {apt.serviceType}
-                          </td>
-                          <td className="px-3 py-2 text-xs text-slate-600">
-                            {apt.assignedTechnicianName ?? '—'}
-                          </td>
-                          <td className="px-3 py-2">{getStatusBadge(apt.status)}</td>
-                          <td className="px-3 py-2 text-right text-xs text-green-700 font-medium">
-                            {apt.estimatedCost ? fmt(apt.estimatedCost) : '—'}
-                          </td>
-                          <td className="px-3 py-2">
-                            <div className="flex gap-1" onClick={e => e.stopPropagation()}>
-                              {apt.status === 'completed' && jobCard && (
-                                <button
-                                  onClick={() => openJobCard(apt)}
-                                  title="View Job Card"
-                                  className="p-1 rounded hover:bg-orange-100 text-orange-600"
-                                >
-                                  <Receipt className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                              {apt.status !== 'cancelled' && (
-                                <button
-                                  onClick={() => openQuotation(apt)}
-                                  title="View Quotation"
-                                  className="p-1 rounded hover:bg-purple-100 text-purple-600"
-                                >
-                                  <FileText className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                        {/* Per-Customer History Panel in Table View */}
-                        {expandedCustomerId === apt.customerId && (() => {
-                          const customerHistory = appointments
-                            .filter(a => a.customerId === apt.customerId && a.date < todayStr && a.id !== apt.id)
-                            .sort((a, b) => b.date.localeCompare(a.date));
-                          return (
-                            <tr key={`${apt.id}-customer-history`} className="bg-blue-50">
-                              <td colSpan={10} className="px-4 py-3">
-                                <div className="space-y-1">
-                                  <p className="text-xs font-semibold text-blue-700 mb-2 flex items-center justify-between">
-                                    <span><User className="h-3 w-3 inline mr-1" />All history for {apt.customerName}</span>
-                                    <button onClick={() => setExpandedCustomerId(null)}>
-                                      <X className="h-3.5 w-3.5 text-slate-400 hover:text-slate-600" />
-                                    </button>
-                                  </p>
-                                  {customerHistory.map(ha => (
-                                    <div key={ha.id} className="flex items-center gap-4 text-xs">
-                                      <span className="font-mono text-blue-500 w-28">{ha.appointmentNumber}</span>
-                                      <span className="text-slate-500 w-24">
-                                        {new Date(ha.date + 'T12:00:00').toLocaleDateString('pt-AO', {
-                                          day: 'numeric', month: 'short', year: 'numeric',
-                                        })}
-                                      </span>
-                                      <span className="flex-1 text-slate-600">{ha.serviceType}</span>
-                                      {getStatusBadge(ha.status)}
-                                    </div>
-                                  ))}
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })()}
-                      </React.Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            )
           )}
         </CardContent>
       </Card>
@@ -1492,9 +1414,9 @@ export default function AppointmentBooking({
                                 {item.isLabor ? 'Labour' : 'Part'}
                               </span>
                             </td>
-                            <td className="px-3 py-2 text-right">{item.quantity}</td>
-                            <td className="px-3 py-2 text-right">{fmt(item.unitPrice)}</td>
-                            <td className="px-3 py-2 text-right font-medium">{fmt(item.total)}</td>
+                            <td className="px-3 py-2 text-right">{item.quantity ?? 0}</td>
+                            <td className="px-3 py-2 text-right">{fmt(item.unitPrice ?? 0)}</td>
+                            <td className="px-3 py-2 text-right font-medium">{fmt(item.total ?? 0)}</td>
                             <td className="px-3 py-2 text-center">
                               <button
                                 onClick={() => removeQuotationItem(idx)}
@@ -2014,7 +1936,7 @@ export default function AppointmentBooking({
                   notes: [],
                 }]}
                 vehicles={[{
-                  id: Date.now(),
+                  id: generateSafeId(),
                   plate: inspectionApt.vehiclePlate,
                   vin: '',
                   make: inspectionApt.vehicleMake,
@@ -2042,6 +1964,69 @@ export default function AppointmentBooking({
               />
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Check-In Dialog */}
+      <Dialog open={showCheckInDialog} onOpenChange={setShowCheckInDialog}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Check In — {checkInApt?.appointmentNumber}</DialogTitle>
+            <DialogDescription>
+              {checkInApt?.vehicleMake} {checkInApt?.vehicleModel} · {checkInApt?.vehiclePlate}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            {isExistingVehicle && lastMileage !== null && (
+              <div className="bg-blue-50 border border-blue-200 rounded-md p-3">
+                <p className="text-sm text-blue-700">
+                  <span className="font-semibold">Last mileage:</span> {lastMileage.toLocaleString()} km
+                </p>
+              </div>
+            )}
+            {!isExistingVehicle && (
+              <div className="bg-amber-50 border border-amber-200 rounded-md p-3">
+                <p className="text-sm text-amber-700">
+                  <span className="font-semibold">New vehicle</span> — mileage will be saved to database
+                </p>
+              </div>
+            )}
+            <div>
+              <label className="block text-sm font-medium mb-2">Current Mileage (KM)</label>
+              <input
+                type="number"
+                value={checkInMileage}
+                onChange={(e) => setCheckInMileage(e.target.value)}
+                placeholder={isExistingVehicle ? `Last: ${lastMileage} km` : 'Enter current mileage'}
+                className="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+              {isExistingVehicle && lastMileage !== null && (
+                <p className="text-xs text-slate-500 mt-1">
+                  Change from last: {(parseInt(checkInMileage || '0', 10) - lastMileage).toLocaleString()} km
+                </p>
+              )}
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-2">Fuel Level</label>
+              <select
+                value={checkInFuel}
+                onChange={(e) => setCheckInFuel(e.target.value)}
+                className="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="E">Empty</option>
+                <option value="1/4">1/4 Tank</option>
+                <option value="1/2">1/2 Tank</option>
+                <option value="3/4">3/4 Tank</option>
+                <option value="F">Full</option>
+              </select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowCheckInDialog(false)}>Cancel</Button>
+            <Button onClick={completeCheckIn} className="bg-teal-600 hover:bg-teal-700 text-white">
+              <CheckCircle className="h-4 w-4 mr-2" />Check In & Start Inspection
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

@@ -93,15 +93,30 @@ export default function LabourPickerDialog({
     handleClose();
   };
 
-  const taskToItem = (task: LabourTask): QuotationItem => ({
-    id: Date.now() + task.id + Math.random(),
-    description: task.description,
-    quantity: task.estimatedHours,
-    unitPrice: task.rate,
-    isLabor: true,
-    estimatedHours: task.estimatedHours,
-    total: task.total,
-  });
+  const taskToItem = (task: any): QuotationItem => {
+    const hours = Number(task.estimatedHours) || 1;
+    // Try to get rate from task.rate, or calculate from total if available
+    let rate = Number(task.rate) || 0;
+    if (rate === 0 && task.total && task.estimatedHours) {
+      rate = Number(task.total) / Number(task.estimatedHours);
+    }
+    // Default rate to 5000 if still 0 (standard workshop rate)
+    if (rate === 0) rate = 5000;
+    const total = hours * rate;
+
+    return {
+      id: Math.floor(Math.random() * 1000000),
+      description: task.description || '',
+      quantity: hours,
+      unitPrice: rate,
+      isLabor: true,
+      estimatedHours: hours,
+      frtHours: hours,
+      actualHours: hours,
+      payType: 'customer-pay' as const,
+      total,
+    };
+  };
 
   const handleClose = () => {
     setSearch('');

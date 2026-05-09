@@ -1,5 +1,6 @@
 "use client";
 
+import { generateSafeId } from '@/lib/id-utils';
 import React, { useState } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -335,7 +336,7 @@ export default function PartsInventory({ parts: propParts, onPartsChange }: Part
 
   const savePart = () => {
     const part: Part = {
-      id: Date.now(),
+      id: generateSafeId(),
       partNumber: newPart.partNumber!,
       name: newPart.name!,
       description: newPart.description!,
@@ -363,7 +364,7 @@ export default function PartsInventory({ parts: propParts, onPartsChange }: Part
 
   const saveSupplier = () => {
     const supplier: Supplier = {
-      id: Date.now(),
+      id: generateSafeId(),
       name: newSupplier.name!,
       contactPerson: newSupplier.contactPerson!,
       phone: newSupplier.phone!,
@@ -520,7 +521,7 @@ export default function PartsInventory({ parts: propParts, onPartsChange }: Part
 
     const { subtotal, vatAmount, total } = calcTotals(cart);
     const quote: PartsQuote = {
-      id: Date.now(),
+      id: generateSafeId(),
       quoteNumber: generatePartsQuoteNumber(quotes.length),
       date: today(),
       validUntil: addDays(today(), 30),
@@ -567,7 +568,7 @@ export default function PartsInventory({ parts: propParts, onPartsChange }: Part
 
     // Add stock movement entries
     const newMovements = quote.items.map(item => ({
-      id: Date.now() + Math.random(),
+      id: generateSafeId() + Math.random(),
       partId: item.partId,
       partNumber: item.partNumber,
       partName: item.name,
@@ -1176,7 +1177,7 @@ export default function PartsInventory({ parts: propParts, onPartsChange }: Part
                       if (!counterCustomer.name.trim() || cart.length === 0) return;
                       const { subtotal, vatAmount, total } = calcTotals(cart);
                       const quote: PartsQuote = {
-                        id: Date.now(),
+                        id: generateSafeId(),
                         quoteNumber: generatePartsQuoteNumber(quotes.length),
                         date: today(),
                         validUntil: addDays(today(), 30),

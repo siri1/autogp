@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { generateSafeId } from './id-utils';
 import type { Invoice, InvoiceItem } from './chart-of-accounts';
 
 export interface QuotationItem {
@@ -10,6 +11,9 @@ export interface QuotationItem {
   unitPrice: number;
   isLabor: boolean;
   estimatedHours?: number;
+  frtHours?: number;
+  actualHours?: number;
+  payType?: 'customer-pay' | 'warranty' | 'internal';
   total: number;
 }
 
@@ -53,6 +57,8 @@ export interface Job {
   estimatedCompletionDate: string;
   actualCompletionDate?: string;
   status: 'pending' | 'in-progress' | 'completed' | 'invoiced';
+  paymentStatus?: 'unpaid' | 'paid' | 'partial';
+  invoiceNumber?: string;
   assignedTechnicianId?: number;
   assignedTechnicianName?: string;
   items: QuotationItem[];
@@ -115,7 +121,7 @@ export const convertQuotationToJob = (
   technicianName?: string
 ): Job => {
   return {
-    id: Date.now(),
+    id: generateSafeId(),
     jobNumber,
     quotationId: quotation.id,
     quotationNumber: quotation.quotationNumber,
@@ -147,8 +153,16 @@ export const convertJobToInvoice = (
 ): Invoice => {
   const date = new Date().toISOString().split('T')[0];
   const due = new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0];
+
+  // Parse items if they're a string (from database)
+  const items = Array.isArray(job.items)
+    ? job.items
+    : typeof job.items === 'string'
+      ? JSON.parse(job.items)
+      : [];
+
   return {
-    id: Date.now(),
+    id: generateSafeId(),
     invoiceNumber,
     date,
     dueDate: due,
@@ -163,7 +177,7 @@ export const convertJobToInvoice = (
     payments: [],
     jobNumber: job.jobNumber,
     notes: job.notes,
-    items: job.items.map(item => ({
+    items: items.map((item: any) => ({
       description: item.description,
       quantity: item.quantity,
       unitPrice: item.unitPrice,
@@ -315,9 +329,9 @@ export const exportQuotationToPDF = (quotation: Quotation, language?: string) =>
   // Items table
   const tableData = quotation.items.map(item => [
     item.description,
-    item.quantity.toString(),
-    fmtN(item.unitPrice),
-    fmtN(item.total),
+    (item.quantity ?? 0).toString(),
+    fmtN(item.unitPrice ?? 0),
+    fmtN(item.total ?? 0),
   ]);
 
   autoTable(doc, {
