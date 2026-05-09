@@ -1656,7 +1656,7 @@ export default function WalkAroundInspection({
                 </Button>
                 <Button
                   onClick={sendForApproval}
-                  disabled={!selectedTechnician || !selectedServiceAdvisor}
+                  disabled={postJobItems.length === 0}
                   className="bg-teal-600 hover:bg-teal-700 text-white disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <CheckCircle className="h-4 w-4 mr-1" /> Send for Customer Approval
