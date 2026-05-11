@@ -68,6 +68,8 @@ interface QuotationsJobsProps {
   onQuotationsChange?: (q: Quotation[]) => void;
   jobs?: Job[];
   onJobsChange?: (jobs: Job[]) => void;
+  vehiclesInService?: any[];
+  onVehiclesInServiceChange?: (vehicles: any[]) => void;
 }
 
 export default function QuotationsJobs({
@@ -82,6 +84,8 @@ export default function QuotationsJobs({
   onQuotationsChange,
   jobs: externalJobs,
   onJobsChange,
+  vehiclesInService = [],
+  onVehiclesInServiceChange,
 }: QuotationsJobsProps) {
   const { t, language } = useLanguage();
   const [internalQuotations, setInternalQuotations] = useState<Quotation[]>(SAMPLE_QUOTATIONS);
@@ -365,6 +369,19 @@ export default function QuotationsJobs({
     const job = convertQuotationToJob(quotation, jobNumber, 1, 'Mike Rodriguez');
 
     setJobs(prev => [job, ...prev]);
+
+    // Sync job items to the corresponding vehicle in service
+    if (vehiclesInService && onVehiclesInServiceChange) {
+      const updatedVehicles = vehiclesInService.map(v => {
+        // Match vehicle by plate or quotation number
+        if (v.plate === quotation.vehiclePlate || v.jobNumber === quotation.quotationNumber) {
+          return { ...v, pendingJobItems: quotation.items };
+        }
+        return v;
+      });
+      onVehiclesInServiceChange(updatedVehicles);
+    }
+
     // Remove quotation from list when converted to job
     setQuotations(prev =>
       prev.filter(q => q.id !== quotation.id)

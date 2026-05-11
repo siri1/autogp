@@ -713,6 +713,10 @@ export default function Home() {
             parts={sharedParts}
             maintenancePacks={sharedMaintenancePacks}
             quotations={sharedQuotations}
+            vehiclesInService={sharedVehiclesInService}
+            onVehiclesInServiceChange={(vehicles) => {
+              setSharedVehiclesInService(vehicles);
+            }}
             onQuotationsChange={(quotations) => {
               setSharedQuotations(quotations);
               fetch('/api/quotations', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(quotations) })
