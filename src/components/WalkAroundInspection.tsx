@@ -709,7 +709,7 @@ export default function WalkAroundInspection({
   };
 
   const sendForApproval = () => {
-    if (!pendingJobData || !selectedTechnician || !selectedServiceAdvisor) return;
+    if (!pendingJobData || postJobItems.length === 0) return;
     const { inspection, appointment } = pendingJobData;
 
     // Export quotation PDF
@@ -733,7 +733,7 @@ export default function WalkAroundInspection({
       total,
       notes: appointment.description,
       status: 'sent',
-      createdBy: selectedServiceAdvisor,
+      createdBy: selectedServiceAdvisor || 'Unassigned',
     };
     exportQuotationToPDF(quotation, language);
 
