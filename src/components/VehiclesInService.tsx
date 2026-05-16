@@ -308,20 +308,43 @@ export default function VehiclesInService({
     const matchingJob = jobs.find(j => j.jobNumber === vehicle.jobNumber);
 
     try {
-      // 1. Persist job completion to database (API can find job by jobNumber if ID not available)
-      const response = await fetch(`/api/jobs/${matchingJob?.id || 'unknown'}/status`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status: 'completed',
-          jobNumber: vehicle.jobNumber
-        })
-      });
+      // Calculate totals from pending items
+      const items = vehicle.pendingJobItems || [];
+      const subtotal = items.reduce((s: number, i: any) => s + (i.total || 0), 0);
+      const vatAmount = Math.round(subtotal * 0.14 * 100) / 100;
+      const total = subtotal + vatAmount;
+
+      // 1. Persist job completion to database with full vehicle data
+      // API will upsert job and auto-create invoice in a transaction
+      const response = await fetch(
+        `/api/jobs/${matchingJob?.id || 'new'}/status`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            status: 'completed',
+            jobNumber: vehicle.jobNumber,
+            customerName: vehicle.ownerName,
+            customerPhone: vehicle.ownerPhone,
+            vehicleMake: vehicle.make,
+            vehicleModel: vehicle.model,
+            vehiclePlate: vehicle.plate,
+            serviceType: vehicle.serviceType,
+            technicianName: vehicle.technicianName,
+            items,
+            subtotal,
+            vatAmount,
+            total,
+          }),
+        }
+      );
 
       if (!response.ok) {
         const error = await response.json();
         throw new Error(error.error || 'Failed to complete job');
       }
+
+      const data = await response.json();
 
       // 2. Build completion data for local state (matchingJob is optional)
       const completionData = buildCompletionData(vehicle, matchingJob || undefined);
@@ -329,8 +352,12 @@ export default function VehiclesInService({
       // 3. Update local state - remove vehicle from in-service
       setRecords(prev => prev.filter(r => r.id !== vehicle.id));
 
-      // 4. Notify parent
-      onJobCompleted?.(completionData);
+      // 4. Notify parent with completion data including invoice info
+      onJobCompleted?.({
+        ...completionData,
+        invoice: data.invoice,
+        invoiceCreated: data.isNew,
+      });
     } catch (err) {
       console.error('Error completing job:', err);
       alert(`Failed to complete job: ${err instanceof Error ? err.message : 'Unknown error'}`);

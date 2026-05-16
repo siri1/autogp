@@ -6,7 +6,22 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   try {
     const { id } = await params;
-    const { status, jobNumber } = await req.json();
+    const {
+      status,
+      jobNumber,
+      customerName,
+      customerPhone,
+      vehicleMake,
+      vehicleModel,
+      vehiclePlate,
+      serviceType,
+      technicianName,
+      items = [],
+      subtotal = 0,
+      vatAmount = 0,
+      total = 0,
+    } = await req.json();
+
     const prisma = createPrisma();
 
     if (status !== 'completed') {
@@ -17,53 +32,147 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       );
     }
 
-    // Try to find and update job by ID first, then by jobNumber
-    let job = null;
-    const jobId = parseInt(id);
+    // Execute in a transaction for atomicity
+    const result = await prisma.$transaction(async (tx) => {
+      // 1. Resolve or create customer
+      let customerId: number | null = null;
 
-    // Try numeric ID first
-    if (!isNaN(jobId)) {
-      job = await prisma.job.findUnique({
-        where: { id: jobId }
+      if (customerName) {
+        // Try to find customer by name (case-insensitive)
+        let customer = await tx.customer.findFirst({
+          where: {
+            name: {
+              contains: customerName,
+              mode: 'insensitive',
+            },
+          },
+        });
+
+        // If not found, create one with a stable email based on phone or name
+        if (!customer) {
+          const emailBase = customerPhone
+            ? customerPhone.replace(/\D/g, '')
+            : customerName.toLowerCase().replace(/\s+/g, '');
+          const email = `${emailBase}@autogp.ao`;
+
+          customer = await tx.customer.upsert({
+            where: { email },
+            update: {},
+            create: {
+              name: customerName,
+              email,
+              status: 'Active',
+            },
+          });
+        }
+
+        customerId = customer.id;
+      }
+
+      // 2. Upsert the Job by jobNumber
+      const job = await tx.job.upsert({
+        where: { jobNumber },
+        create: {
+          jobNumber,
+          customerId: customerId || 0,
+          customerName: customerName || 'Unknown',
+          vehicleMake: vehicleMake || '',
+          vehicleModel: vehicleModel || '',
+          vehiclePlate: vehiclePlate || '',
+          status: 'completed',
+          cardStatus: 'COMPLETED',
+          actualCompletionDate: new Date().toISOString().split('T')[0],
+          items,
+          subtotal,
+          vatAmount,
+          total,
+          serviceAdvisorName: technicianName,
+          startDate: new Date().toISOString().split('T')[0],
+          estimatedCompletionDate: new Date().toISOString().split('T')[0],
+        },
+        update: {
+          customerId: customerId || undefined,
+          customerName: customerName || undefined,
+          vehicleMake: vehicleMake || undefined,
+          vehicleModel: vehicleModel || undefined,
+          vehiclePlate: vehiclePlate || undefined,
+          status: 'completed',
+          cardStatus: 'COMPLETED',
+          actualCompletionDate: new Date().toISOString().split('T')[0],
+          items,
+          subtotal,
+          vatAmount,
+          total,
+          serviceAdvisorName: technicianName || undefined,
+        },
       });
 
-      if (job) {
-        job = await prisma.job.update({
-          where: { id: jobId },
-          data: {
-            status: 'completed',
-            actualCompletionDate: new Date().toISOString().split('T')[0]
-          }
-        });
-      }
-    }
-
-    // If not found by ID and jobNumber provided, try jobNumber
-    if (!job && jobNumber) {
-      job = await prisma.job.findUnique({
-        where: { jobNumber }
+      // 3. Upsert the Invoice in the same transaction
+      let invoice = null;
+      const existingInvoice = await tx.invoice.findUnique({
+        where: { jobId: job.id },
       });
 
-      if (job) {
-        job = await prisma.job.update({
-          where: { jobNumber },
-          data: {
-            status: 'completed',
-            actualCompletionDate: new Date().toISOString().split('T')[0]
-          }
+      if (!existingInvoice) {
+        // Generate invoice number
+        const currentYear = new Date().getFullYear();
+        const invoiceCount = await tx.invoice.count({
+          where: {
+            issuedAt: {
+              gte: new Date(`${currentYear}-01-01`),
+              lt: new Date(`${currentYear + 1}-01-01`),
+            },
+          },
         });
-      }
-    }
+        const invoiceNumber = `INV-${currentYear}-${String(
+          invoiceCount + 1
+        ).padStart(4, '0')}`;
 
-    // If job not found in database, that's OK - vehicle completion doesn't depend on job existing
-    // (Jobs are in-memory in this phase; DB has VehicleInService records instead)
+        // Calculate due date (30 days by default)
+        const dueDate = new Date();
+        dueDate.setDate(dueDate.getDate() + 30);
+
+        invoice = await tx.invoice.create({
+          data: {
+            invoiceNumber,
+            jobId: job.id,
+            customerId: customerId || 0,
+            customerName: customerName || 'Unknown',
+            jobNumber,
+            vehicleReg: vehiclePlate || '',
+            subtotal,
+            taxAmount: vatAmount,
+            total,
+            issuedAt: new Date(),
+            dueDate,
+            status: 'PENDING_PAYMENT',
+          },
+        });
+      } else {
+        invoice = existingInvoice;
+      }
+
+      // 4. Update job to link invoice and mark as INVOICED
+      await tx.job.update({
+        where: { id: job.id },
+        data: {
+          invoiceId: invoice.id,
+          cardStatus: 'INVOICED',
+          paymentStatus: 'unpaid',
+        },
+      });
+
+      return { job, invoice, isNew: !existingInvoice };
+    });
+
     await prisma.$disconnect();
 
     return NextResponse.json({
       ok: true,
-      jobFound: !!job,
-      job: job || { jobNumber, message: 'Job not found in DB but vehicle completion proceeding' },
-      status: 200
+      job: result.job,
+      invoice: result.invoice,
+      isNew: result.isNew,
+      status: 201,
     });
   } catch (e) {
     const errorMsg = e instanceof Error ? e.message : String(e);

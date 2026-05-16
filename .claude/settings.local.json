@@ -68,7 +68,8 @@
       "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); print\\(f'Total pending jobs: {len\\(data[\\\\\"jobs\\\\\"]\\)}'\\); carlos = [j for j in data['jobs'] if 'Carlos Mendes' in j['customer']['name']]; [print\\(f'✓ {j[\\\\\"jobNumber\\\\\"]}: {j[\\\\\"customer\\\\\"][\\\\\"name\\\\\"]} - AOA {j[\\\\\"total\\\\\"]}'\\) for j in carlos]\")",
       "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); carlos = [j for j in data['jobs'] if 'Carlos Mendes' in j['customer']['name']]; [print\\('Carlos Mendes: ' + j['jobNumber'] + ' - AOA ' + str\\(j['total']\\)\\) for j in carlos]\")",
       "Bash(Get-ChildItem -Path \"c:\\\\AutoGP\\\\src\\\\app\" -Recurse -Filter \"page.tsx\")",
-      "Bash(Select-Object -ExpandProperty FullName)"
+      "Bash(Select-Object -ExpandProperty FullName)",
+      "Bash(powershell -Command \"Get-Process npm -ErrorAction SilentlyContinue | Stop-Process -Force\")"
     ],
     "additionalDirectories": [
       "\\tmp"
