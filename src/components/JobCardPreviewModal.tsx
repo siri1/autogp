@@ -17,16 +17,21 @@ interface JobCardPreviewModalProps {
   jobId: number | null;
   isOpen: boolean;
   onClose: () => void;
+  onInvoiceCreated?: (invoice: any) => void;
+  showInvoiceButton?: boolean;
 }
 
 export default function JobCardPreviewModal({
   jobId,
   isOpen,
   onClose,
+  onInvoiceCreated,
+  showInvoiceButton = true,
 }: JobCardPreviewModalProps) {
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const [creatingInvoice, setCreatingInvoice] = useState(false);
 
   useEffect(() => {
     if (!isOpen || !jobId) return;
@@ -79,6 +84,53 @@ export default function JobCardPreviewModal({
   const fmtDate = (date: string | Date) => {
     const d = new Date(date);
     return d.toLocaleDateString('en-GB');
+  };
+
+  const generateInvoiceNumber = () => {
+    const date = new Date();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const year = date.getFullYear();
+    const rand = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
+    return `INV-${year}${month}-${rand}`;
+  };
+
+  const handleConfirmInvoice = async () => {
+    if (!data?.job) return;
+
+    try {
+      setCreatingInvoice(true);
+      const invoiceData = {
+        invoiceNumber: generateInvoiceNumber(),
+        jobId: data.job.id,
+        customerId: data.job.customerId,
+        customerName: data.job.customerName,
+        jobNumber: data.job.jobNumber,
+        vehicleReg: data.job.vehiclePlate,
+        subtotal: Number(data.job.subtotal) || 0,
+        taxAmount: Number(data.job.vatAmount) || 0,
+        total: Number(data.job.total) || 0,
+        dueDate: new Date(Date.now() + 30 * 86400000).toISOString()
+      };
+
+      const response = await fetch('/api/invoices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(invoiceData)
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Failed to create invoice');
+      }
+
+      const invoice = await response.json();
+      onInvoiceCreated?.(invoice);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unknown error');
+    } finally {
+      setCreatingInvoice(false);
+    }
   };
 
   if (!isOpen) return null;
@@ -381,13 +433,48 @@ export default function JobCardPreviewModal({
                 )}
               </CardContent>
             </Card>
+
+            {/* Totals Summary - READ ONLY */}
+            <Card className="border-blue-200 bg-blue-50">
+              <CardHeader>
+                <CardTitle className="text-lg">Invoice Summary (Read-Only)</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-3">
+                  <div className="flex justify-between items-center py-2 border-b">
+                    <span className="text-slate-700">Subtotal:</span>
+                    <span className="font-bold text-lg">{fmtAOA(Number(data.job.subtotal) || 0)}</span>
+                  </div>
+                  <div className="flex justify-between items-center py-2 border-b">
+                    <span className="text-slate-700">VAT (14%):</span>
+                    <span className="font-bold text-lg">{fmtAOA(Number(data.job.vatAmount) || 0)}</span>
+                  </div>
+                  <div className="flex justify-between items-center py-3 bg-white rounded p-3">
+                    <span className="text-slate-900 font-semibold text-lg">Grand Total:</span>
+                    <span className="font-bold text-2xl text-blue-900">{fmtAOA(Number(data.job.total) || 0)}</span>
+                  </div>
+                </div>
+                <div className="mt-4 p-3 bg-blue-100 border border-blue-300 rounded text-blue-900 text-sm">
+                  <p>✓ This is a read-only review. Click "Confirm & Issue Invoice" below to create the invoice and proceed to payment.</p>
+                </div>
+              </CardContent>
+            </Card>
           </div>
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            Close & Return to Invoice
+          <Button variant="outline" onClick={onClose} disabled={creatingInvoice}>
+            Cancel
           </Button>
+          {showInvoiceButton && data?.job && (
+            <Button
+              onClick={handleConfirmInvoice}
+              className="bg-green-600 hover:bg-green-700 text-white"
+              disabled={creatingInvoice}
+            >
+              {creatingInvoice ? 'Creating Invoice...' : 'Confirm & Issue Invoice'}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

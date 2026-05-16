@@ -52,7 +52,23 @@
       "Bash(killall node *)",
       "Bash(taskkill /PID 23764 /F)",
       "Bash(awk '{print $2}')",
-      "Bash(xargs kill *)"
+      "Bash(xargs kill *)",
+      "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); [print\\(f'{j[\\\\\"jobNumber\\\\\"]}: {j[\\\\\"customerName\\\\\"]} - invoiceId={j.get\\(\\\\\"invoiceId\\\\\"\\)}'\\) for j in data if 'Carlos' in j.get\\('customerName', ''\\)]\")",
+      "Bash(curl -s -X POST http://localhost:3000/api/customers -H 'Content-Type: application/json' -d '{ *)",
+      "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); [print\\(f'{j[\\\\\"jobNumber\\\\\"]}: {j[\\\\\"customer\\\\\"][\\\\\"name\\\\\"]} - AOA {j[\\\\\"total\\\\\"]}'\\) for j in data['jobs'] if 'INS' in j['jobNumber'] or 'Carlos' in j['customer']['name']]\")",
+      "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); completed = [j for j in data if j.get\\('status'\\) == 'completed' or j.get\\('cardStatus'\\) == 'COMPLETED']; print\\(f'Completed jobs in database: {len\\(completed\\)}'\\); [print\\(f'  - {j[\\\\\"jobNumber\\\\\"]}: {j[\\\\\"customerName\\\\\"]}'\\) for j in completed]\")",
+      "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); pedro = [j for j in data if 'Pedro' in j.get\\('customerName', ''\\)]; [print\\(f'{j[\\\\\"jobNumber\\\\\"]}: {j[\\\\\"customerName\\\\\"]} - status={j.get\\(\\\\\"status\\\\\"\\)}, cardStatus={j.get\\(\\\\\"cardStatus\\\\\"\\)}, invoiceId={j.get\\(\\\\\"invoiceId\\\\\"\\)}'\\) for j in pedro]\")",
+      "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); print\\(f'Total jobs: {len\\(data\\)}'\\); [print\\(f'{j[\\\\\"id\\\\\"]}: {j[\\\\\"jobNumber\\\\\"]} - {j[\\\\\"customerName\\\\\"]} \\(status={j.get\\(\\\\\"status\\\\\"\\)}, cardStatus={j.get\\(\\\\\"cardStatus\\\\\"\\)}\\)'\\) for j in data[-5:]]\")",
+      "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); pedro = [j for j in data['jobs'] if 'Pedro' in j['customer']['name']]; [print\\(f'{j[\\\\\"jobNumber\\\\\"]}: {j[\\\\\"customer\\\\\"][\\\\\"name\\\\\"]} - AOA {j[\\\\\"total\\\\\"]}'\\) for j in pedro]\")",
+      "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); carlos = [j for j in data if 'Carlos Mendes' in j.get\\('customerName', ''\\)]; [print\\(f'{j[\\\\\"jobNumber\\\\\"]}: invoiceId={j.get\\(\\\\\"invoiceId\\\\\"\\)}, status={j.get\\(\\\\\"status\\\\\"\\)}, cardStatus={j.get\\(\\\\\"cardStatus\\\\\"\\)}'\\) for j in carlos]\")",
+      "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); carlos = [j for j in data if 'Carlos Mendes' in j.get\\('customerName', ''\\)]; print\\(carlos[0]['id']\\) if carlos else print\\('Not found'\\)\")",
+      "Bash(curl -s -X PUT http://localhost:3000/api/jobs/13 -H 'Content-Type: application/json' -d '{ *)",
+      "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); carlos = [j for j in data['jobs'] if 'Carlos Mendes' in j['customer']['name']]; [print\\(f'{j[\\\\\"jobNumber\\\\\"]}: {j[\\\\\"customer\\\\\"][\\\\\"name\\\\\"]} - AOA {j[\\\\\"total\\\\\"]}'\\) for j in carlos]\")",
+      "Bash(curl -s -X DELETE http://localhost:3000/api/invoices/3)",
+      "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); print\\(f'Total pending jobs: {len\\(data[\\\\\"jobs\\\\\"]\\)}'\\); carlos = [j for j in data['jobs'] if 'Carlos Mendes' in j['customer']['name']]; [print\\(f'✓ {j[\\\\\"jobNumber\\\\\"]}: {j[\\\\\"customer\\\\\"][\\\\\"name\\\\\"]} - AOA {j[\\\\\"total\\\\\"]}'\\) for j in carlos]\")",
+      "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); carlos = [j for j in data['jobs'] if 'Carlos Mendes' in j['customer']['name']]; [print\\('Carlos Mendes: ' + j['jobNumber'] + ' - AOA ' + str\\(j['total']\\)\\) for j in carlos]\")",
+      "Bash(Get-ChildItem -Path \"c:\\\\AutoGP\\\\src\\\\app\" -Recurse -Filter \"page.tsx\")",
+      "Bash(Select-Object -ExpandProperty FullName)"
     ],
     "additionalDirectories": [
       "\\tmp"

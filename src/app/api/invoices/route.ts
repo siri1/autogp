@@ -6,7 +6,8 @@ export async function GET() {
   try {
     const prisma = createPrisma();
     const invoices = await prisma.invoice.findMany({
-      orderBy: { dateIssued: 'desc' }
+      include: { customer: true, job: true },
+      orderBy: { issuedAt: 'desc' }
     });
     await prisma.$disconnect();
     return NextResponse.json(invoices);
@@ -18,23 +19,32 @@ export async function GET() {
 
 export async function POST(req: Request) {
   if (!process.env.DATABASE_URL) return NextResponse.json({ ok: true });
+
   try {
-    const invoiceData = await req.json();
+    const { jobId } = await req.json();
     const prisma = createPrisma();
 
-    // Validate invoice data
-    if (!invoiceData.invoiceNumber || !invoiceData.jobId || !invoiceData.customerId || !invoiceData.jobNumber) {
+    // Validate jobId
+    if (!jobId) {
       await prisma.$disconnect();
       return NextResponse.json(
-        { error: 'Missing required fields: invoiceNumber, jobId, customerId, jobNumber' },
+        { error: 'Missing required field: jobId' },
         { status: 400 }
       );
     }
 
-    // Validate that job exists and is COMPLETED
+    // Fetch the job
     const job = await prisma.job.findUnique({
-      where: { id: invoiceData.jobId }
+      where: { id: parseInt(jobId) }
     });
+
+    // Fetch the customer separately
+    let customer = null;
+    if (job) {
+      customer = await prisma.customer.findUnique({
+        where: { id: job.customerId }
+      });
+    }
 
     if (!job) {
       await prisma.$disconnect();
@@ -44,44 +54,64 @@ export async function POST(req: Request) {
       );
     }
 
-    if (job.cardStatus !== 'COMPLETED') {
+    // Validate job is COMPLETED (check both cardStatus enum and status string)
+    const isCompleted = job.cardStatus === 'COMPLETED' || job.status === 'completed';
+    if (!isCompleted) {
       await prisma.$disconnect();
       return NextResponse.json(
-        { error: `Cannot invoice job with status ${job.cardStatus}. Job must be COMPLETED.` },
+        { error: `Cannot invoice job with status ${job.cardStatus || job.status}. Job must be COMPLETED.` },
         { status: 400 }
       );
     }
 
-    // Validate dueDate is in the future
-    const dueDate = new Date(invoiceData.dueDate);
-    if (dueDate <= new Date()) {
+    // Check if job already has an invoice
+    if (job.invoiceId) {
       await prisma.$disconnect();
       return NextResponse.json(
-        { error: 'Due date must be in the future' },
+        { error: 'This job has already been invoiced.' },
         { status: 400 }
       );
     }
+
+    // Generate invoice number: INV-[YEAR]-[4-digit sequence]
+    const currentYear = new Date().getFullYear();
+    const invoiceCount = await prisma.invoice.count({
+      where: {
+        issuedAt: {
+          gte: new Date(`${currentYear}-01-01`),
+          lt: new Date(`${currentYear + 1}-01-01`)
+        }
+      }
+    });
+    const invoiceNumber = `INV-${currentYear}-${String(invoiceCount + 1).padStart(4, '0')}`;
+
+    // Calculate due date
+    const paymentTermsDays = customer?.paymentTermsDays || 30;
+    const dueDate = new Date();
+    dueDate.setDate(dueDate.getDate() + paymentTermsDays);
 
     // Create invoice
     const invoice = await prisma.invoice.create({
       data: {
-        invoiceNumber: invoiceData.invoiceNumber,
-        jobId: invoiceData.jobId,
-        customerId: invoiceData.customerId,
-        customerName: invoiceData.customerName,
-        jobNumber: invoiceData.jobNumber,
-        vehicleReg: invoiceData.vehicleReg || '',
-        subtotal: invoiceData.subtotal || invoiceData.amount || 0,
-        taxAmount: invoiceData.taxAmount || 0,
-        total: invoiceData.total || 0,
-        dueDate: dueDate,
-        status: 'UNPAID'
-      }
+        invoiceNumber,
+        jobId: job.id,
+        customerId: job.customerId,
+        customerName: job.customerName,
+        jobNumber: job.jobNumber,
+        vehicleReg: job.vehiclePlate,
+        subtotal: job.subtotal,
+        taxAmount: job.vatAmount,
+        total: job.total,
+        issuedAt: new Date(),
+        dueDate,
+        status: 'PENDING_PAYMENT'
+      },
+      include: { customer: true }
     });
 
-    // Update job status to INVOICED and link invoice
+    // Update job status to INVOICED
     await prisma.job.update({
-      where: { id: invoiceData.jobId },
+      where: { id: job.id },
       data: {
         cardStatus: 'INVOICED',
         invoiceId: invoice.id,

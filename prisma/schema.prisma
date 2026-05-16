@@ -21,15 +21,39 @@ enum JobCardStatus {
   PAID
 }
 
+enum InvoiceStatus {
+  PENDING_PAYMENT
+  PAID
+  POSTED_TO_ACCOUNT
+  CANCELLED
+}
+
+enum CustomerType {
+  CASH
+  CREDIT
+}
+
+enum AgedDebtStatus {
+  OUTSTANDING
+  PARTIALLY_PAID
+  SETTLED
+}
+
 model Customer {
-  id        Int      @id @default(autoincrement())
-  name      String
-  email     String   @unique
-  status    String   @default("Active")
-  revenue   Float    @default(0)
-  orders    Int      @default(0)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id               Int         @id @default(autoincrement())
+  name             String
+  email            String      @unique
+  status           String      @default("Active")
+  revenue          Float       @default(0)
+  orders           Int         @default(0)
+  customerType     CustomerType @default(CASH)
+  creditLimit      Decimal     @default(0)
+  currentBalance   Decimal     @default(0)
+  paymentTermsDays Int         @default(30)
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+  invoices         Invoice[]
+  agedDebts        AgedDebt[]
 }
 
 model Appointment {
@@ -117,25 +141,30 @@ model Job {
 }
 
 model Invoice {
-  id            Int                 @id @default(autoincrement())
-  invoiceNumber String              @unique
-  jobId         Int                 @unique
-  job           Job                 @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  customerId    Int
-  customerName  String
-  jobNumber     String
-  vehicleReg    String              @default("")
-  subtotal      Decimal             @default(0)
-  taxAmount     Decimal             @default(0)
-  total         Decimal             @default(0)
-  dateIssued    DateTime            @default(now())
-  dueDate       DateTime
-  status        String              @default("UNPAID")
-  notes         String?
-  payments      Payment[]
-  allocations   PaymentAllocation[]
-  createdAt     DateTime            @default(now())
-  updatedAt     DateTime            @updatedAt
+  id               Int            @id @default(autoincrement())
+  invoiceNumber    String         @unique
+  jobId            Int            @unique
+  job              Job            @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  customerId       Int
+  customer         Customer       @relation(fields: [customerId], references: [id])
+  customerName     String
+  jobNumber        String
+  vehicleReg       String         @default("")
+  subtotal         Decimal        @default(0)
+  taxAmount        Decimal        @default(0)
+  total            Decimal        @default(0)
+  issuedAt         DateTime       @default(now())
+  dueDate          DateTime?
+  paidAt           DateTime?
+  status           InvoiceStatus  @default(PENDING_PAYMENT)
+  paymentMethod    String?
+  paymentReference String?
+  notes            String?
+  payments         Payment[]
+  allocations      PaymentAllocation[]
+  agedDebt         AgedDebt?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
 }
 
 model Payment {
@@ -167,6 +196,19 @@ model PaymentAllocation {
   createdAt DateTime @default(now())
 
   @@unique([paymentId, invoiceId])
+}
+
+model AgedDebt {
+  id         Int            @id @default(autoincrement())
+  invoiceId  Int            @unique
+  invoice    Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  customerId Int
+  customer   Customer       @relation(fields: [customerId], references: [id])
+  amountDue  Decimal        @default(0)
+  dueDate    DateTime
+  status     AgedDebtStatus @default(OUTSTANDING)
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
 }
 
 model CustomerAccount {

@@ -70,3 +70,45 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     return NextResponse.json({ error: errorMsg }, { status: 500 });
   }
 }
+
+export async function PUT(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  if (!process.env.DATABASE_URL) return NextResponse.json({ ok: true });
+
+  try {
+    const { id } = await params;
+    const jobData = await req.json();
+    const prisma = createPrisma();
+
+    // Update job with data from CompletedJobs
+    const updateData: any = {
+      status: jobData.status || 'completed',
+      cardStatus: jobData.cardStatus || 'COMPLETED',
+      actualCompletionDate: jobData.actualCompletionDate,
+      notes: jobData.notes,
+      items: jobData.items,
+      subtotal: jobData.subtotal,
+      vatAmount: jobData.vatAmount,
+      total: jobData.total,
+    };
+
+    // Allow clearing invoiceId if explicitly set to null
+    if ('invoiceId' in jobData) {
+      updateData.invoiceId = jobData.invoiceId;
+    }
+
+    const job = await prisma.job.update({
+      where: { id: parseInt(id) },
+      data: updateData,
+    });
+
+    await prisma.$disconnect();
+    return NextResponse.json(job, { status: 200 });
+  } catch (e) {
+    const errorMsg = e instanceof Error ? e.message : String(e);
+    console.error('Job PUT error:', errorMsg);
+    return NextResponse.json({ error: errorMsg }, { status: 500 });
+  }
+}

@@ -56,7 +56,7 @@ import WorkflowView from '@/components/WorkflowView';
 import MaintenancePacks from '@/components/MaintenancePacks';
 import WalkAroundInspection from '@/components/WalkAroundInspection';
 import ClockingSystem from '@/components/ClockingSystem';
-import CustomerInvoicing from '@/components/CustomerInvoicing';
+import InvoicingWorkflow from '@/components/InvoicingWorkflow';
 import CompletedJobs from '@/components/CompletedJobs';
 import ReportingModule from '@/components/ReportingModule';
 import TenantManagement from '@/components/TenantManagement';
@@ -755,18 +755,43 @@ export default function Home() {
             completedJobs={sharedCompletedJobs}
             onJobsChange={(jobs) => setSharedCompletedJobs(jobs)}
             jobs={sharedJobs}
-            onInvoiceCreated={(fullJob) => {
-              const invoiceNumber = generateInvoiceNumber(sharedInvoices.length);
-              const invoice = convertJobToInvoice(fullJob, invoiceNumber);
-              setSharedInvoices(prev => [...prev, invoice]);
-              postTransaction(invoice.invoiceNumber, `Invoice - ${invoice.customerName}`, invoice.date, generateEntriesFromInvoice(invoice));
-              setSharedJobs(prev => prev.map(j => j.jobNumber === fullJob.jobNumber ? { ...j, status: 'invoiced' as const } : j));
+            onInvoiceCreated={async (fullJob) => {
+              try {
+                // Create invoice via API
+                const response = await fetch('/api/invoices', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    jobId: fullJob.id
+                  })
+                });
+
+                if (response.ok) {
+                  const newInvoice = await response.json();
+
+                  // Update local state
+                  const invoiceNumber = newInvoice.invoiceNumber;
+                  const invoice = convertJobToInvoice(fullJob, invoiceNumber);
+                  setSharedInvoices(prev => [...prev, invoice]);
+                  postTransaction(invoice.invoiceNumber, `Invoice - ${invoice.customerName}`, invoice.date, generateEntriesFromInvoice(invoice));
+                  setSharedJobs(prev => prev.map(j => j.jobNumber === fullJob.jobNumber ? { ...j, status: 'invoiced' as const } : j));
+
+                  alert(`Invoice ${invoiceNumber} created. Go to Invoicing tab to process payment.`);
+                } else {
+                  const error = await response.json();
+                  console.error('Failed to create invoice:', error);
+                  alert(`Error: ${error.error}`);
+                }
+              } catch (err) {
+                console.error('Error creating invoice:', err);
+                alert('Failed to create invoice');
+              }
             }}
           />
         );
 
       case 'invoicing':
-        return <CustomerInvoicing />;
+        return <InvoicingWorkflow />;
 
       case 'fleet':
         return <FleetManagement />;
@@ -894,6 +919,7 @@ export default function Home() {
           {renderContent()}
         </div>
       </div>
+
     </div>
   );
 }

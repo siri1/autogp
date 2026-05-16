@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 import JobCardPreviewModal from '@/components/JobCardPreviewModal';
 import PaymentRecordingDialog from '@/components/PaymentRecordingDialog';
+import CashPaymentModal from '@/components/invoicing/CashPaymentModal';
+import CreditPostModal from '@/components/invoicing/CreditPostModal';
 
 interface Invoice {
   id: number;
@@ -25,12 +27,13 @@ interface Invoice {
   amount: number;
   taxAmount: number;
   total: number;
-  dateIssued: string | Date;
+  issuedAt: string | Date;
   dueDate: string | Date;
-  status: 'paid' | 'pending' | 'overdue';
+  status: 'PENDING_PAYMENT' | 'PAID' | 'POSTED_TO_ACCOUNT' | 'CANCELLED' | 'paid' | 'pending' | 'overdue';
   paymentDate?: string;
   paymentMethod?: string;
   notes?: string;
+  vehicleReg?: string;
 }
 
 interface Job {
@@ -79,7 +82,7 @@ const SAMPLE_INVOICES: Invoice[] = [
     amount: 1500,
     taxAmount: 210,
     total: 1710,
-    dateIssued: '2026-04-28',
+    issuedAt: '2026-04-28',
     dueDate: '2026-05-28',
     status: 'paid',
     paymentDate: '2026-05-01',
@@ -95,7 +98,7 @@ const SAMPLE_INVOICES: Invoice[] = [
     amount: 2000,
     taxAmount: 280,
     total: 2280,
-    dateIssued: '2026-04-25',
+    issuedAt: '2026-04-25',
     dueDate: '2026-05-25',
     status: 'overdue',
   },
@@ -109,7 +112,7 @@ const SAMPLE_INVOICES: Invoice[] = [
     amount: 1200,
     taxAmount: 168,
     total: 1368,
-    dateIssued: '2026-04-30',
+    issuedAt: '2026-04-30',
     dueDate: '2026-05-30',
     status: 'pending',
   },
@@ -123,7 +126,7 @@ const SAMPLE_INVOICES: Invoice[] = [
     amount: 1800,
     taxAmount: 252,
     total: 2052,
-    dateIssued: '2026-04-26',
+    issuedAt: '2026-04-26',
     dueDate: '2026-05-26',
     status: 'overdue',
   },
@@ -158,7 +161,7 @@ const SAMPLE_CREDIT_ACCOUNTS: CreditAccount[] = [
         amount: 4000,
         taxAmount: 560,
         total: 4560,
-        dateIssued: '2026-04-20',
+        issuedAt: '2026-04-20',
         dueDate: '2026-05-05',
         status: 'overdue',
       },
@@ -172,7 +175,7 @@ const SAMPLE_CREDIT_ACCOUNTS: CreditAccount[] = [
         amount: 3800,
         taxAmount: 532,
         total: 4332,
-        dateIssued: '2026-04-28',
+        issuedAt: '2026-04-28',
         dueDate: '2026-05-13',
         status: 'pending',
       },
@@ -196,6 +199,10 @@ export default function CustomerInvoicing() {
   const [paymentRef, setPaymentRef] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [invoiceNumber, setInvoiceNumber] = useState('');
+  const [showCashPayment, setShowCashPayment] = useState(false);
+  const [showCreditPost, setShowCreditPost] = useState(false);
+  const [selectedCustomerForPayment, setSelectedCustomerForPayment] = useState<any>(null);
+  const [selectedInvoiceForPayment, setSelectedInvoiceForPayment] = useState<any>(null);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -273,12 +280,26 @@ export default function CustomerInvoicing() {
     }
   };
 
-  const pendingInvoices = invoices.filter(inv => inv.status === 'pending');
-  const overdue = invoices.filter(inv => inv.status === 'overdue');
-  const paid = invoices.filter(inv => inv.status === 'paid');
+  const pendingInvoices = invoices.filter(inv =>
+    inv.status === 'PENDING_PAYMENT' || inv.status === 'pending'
+  );
+  const overdue = invoices.filter(inv => {
+    // Mark as overdue if PENDING_PAYMENT and past due date
+    if ((inv.status === 'PENDING_PAYMENT' || inv.status === 'pending') && inv.dueDate) {
+      return new Date(inv.dueDate) < new Date();
+    }
+    return inv.status === 'overdue';
+  });
+  const paid = invoices.filter(inv =>
+    inv.status === 'PAID' || inv.status === 'paid' || inv.status === 'POSTED_TO_ACCOUNT'
+  );
 
   const totalOutstanding = invoices
-    .filter(inv => inv.status === 'pending' || inv.status === 'overdue')
+    .filter(inv =>
+      inv.status === 'pending' ||
+      inv.status === 'overdue' ||
+      inv.status === 'PENDING_PAYMENT'
+    )
     .reduce((sum, inv) => sum + inv.total, 0);
 
   const handlePaymentRecorded = (payment: any) => {
@@ -293,6 +314,47 @@ export default function CustomerInvoicing() {
     setPaymentAmount('');
     setPaymentRef('');
     setSelectedInvoice(null);
+  };
+
+  const handleRecordPayment = async (inv: Invoice) => {
+    try {
+      const res = await fetch(`/api/customers/${inv.customerId}/account`);
+      const accountData = res.ok ? await res.json() : null;
+
+      const invoiceForPayment = {
+        id: inv.id,
+        invoiceNumber: inv.invoiceNumber,
+        customerName: inv.customerName,
+        jobNumber: inv.jobNumber,
+        total: inv.total,
+        vehicleReg: inv.vehicleReg,
+        customerId: inv.customerId,
+      };
+
+      setSelectedInvoiceForPayment(invoiceForPayment);
+      setSelectedCustomerForPayment(
+        accountData
+          ? { id: inv.customerId, name: inv.customerName, ...accountData }
+          : { id: inv.customerId, name: inv.customerName }
+      );
+
+      if (accountData?.customerType === 'CREDIT') {
+        setShowCreditPost(true);
+      } else {
+        setShowCashPayment(true);
+      }
+    } catch (err) {
+      console.error('Error fetching customer for payment:', err);
+      // Fallback: open cash payment modal
+      setSelectedInvoiceForPayment({
+        id: inv.id,
+        invoiceNumber: inv.invoiceNumber,
+        customerName: inv.customerName,
+        jobNumber: inv.jobNumber,
+        total: inv.total,
+      });
+      setShowCashPayment(true);
+    }
   };
 
   const fmtAOA = (value: number) => {
@@ -496,10 +558,7 @@ export default function CustomerInvoicing() {
                               <Button
                                 size="sm"
                                 variant="outline"
-                                onClick={() => {
-                                  setSelectedInvoice(inv);
-                                  setShowPaymentDialog(true);
-                                }}
+                                onClick={() => handleRecordPayment(inv)}
                                 className="text-xs"
                               >
                                 Record Payment
@@ -567,10 +626,7 @@ export default function CustomerInvoicing() {
                                   size="sm"
                                   variant="outline"
                                   className="text-xs border-red-300 text-red-700"
-                                  onClick={() => {
-                                    setSelectedInvoice(inv);
-                                    setShowPaymentDialog(true);
-                                  }}
+                                  onClick={() => handleRecordPayment(inv)}
                                 >
                                   Record Payment
                                 </Button>
@@ -775,6 +831,98 @@ export default function CustomerInvoicing() {
         onClose={() => {
           setShowJobCardPreview(false);
           setSelectedJobCardId(null);
+        }}
+        showInvoiceButton={true}
+        onInvoiceCreated={async (invoice) => {
+          try {
+            // Fetch customer account to determine payment type
+            const customerRes = await fetch(`/api/customers/${invoice.customerId}/account`);
+            const accountData = customerRes.ok ? await customerRes.json() : null;
+
+            setSelectedInvoiceForPayment(invoice);
+            setSelectedCustomerForPayment(
+              accountData
+                ? { id: invoice.customerId, name: invoice.customerName, ...accountData }
+                : { id: invoice.customerId, name: invoice.customerName }
+            );
+
+            // Open appropriate payment modal based on customer type
+            if (accountData?.customerType === 'CREDIT') {
+              setShowCreditPost(true);
+            } else {
+              setShowCashPayment(true);
+            }
+
+            // Close job preview modal
+            setShowJobCardPreview(false);
+            setSelectedJobCardId(null);
+          } catch (err) {
+            console.error('Error fetching customer for payment:', err);
+            // Still refresh the lists
+            fetch('/api/invoices')
+              .then(r => r.json())
+              .then(data => setInvoices(data))
+              .catch(e => console.error('Error refreshing invoices:', e));
+            fetch('/api/jobs/ready-for-invoicing')
+              .then(r => r.json())
+              .then(data => setJobsReadyForInvoicing(data))
+              .catch(e => console.error('Error refreshing jobs:', e));
+          }
+        }}
+      />
+
+      {/* Cash Payment Modal */}
+      <CashPaymentModal
+        isOpen={showCashPayment}
+        invoice={selectedInvoiceForPayment}
+        onSuccess={(payment) => {
+          // Refresh invoice list and ready jobs
+          fetch('/api/invoices')
+            .then(r => r.json())
+            .then(data => setInvoices(data))
+            .catch(e => console.error('Error refreshing invoices:', e));
+          fetch('/api/jobs/ready-for-invoicing')
+            .then(r => r.json())
+            .then(data => setJobsReadyForInvoicing(data))
+            .catch(e => console.error('Error refreshing jobs:', e));
+          setShowCashPayment(false);
+          setSelectedInvoiceForPayment(null);
+          setSelectedCustomerForPayment(null);
+        }}
+        onClose={() => {
+          setShowCashPayment(false);
+          setSelectedInvoiceForPayment(null);
+          setSelectedCustomerForPayment(null);
+        }}
+      />
+
+      {/* Credit Post Modal */}
+      <CreditPostModal
+        isOpen={showCreditPost}
+        invoice={selectedInvoiceForPayment}
+        customer={selectedCustomerForPayment}
+        onSuccess={(result) => {
+          // Refresh invoice list and ready jobs
+          fetch('/api/invoices')
+            .then(r => r.json())
+            .then(data => setInvoices(data))
+            .catch(e => console.error('Error refreshing invoices:', e));
+          fetch('/api/jobs/ready-for-invoicing')
+            .then(r => r.json())
+            .then(data => setJobsReadyForInvoicing(data))
+            .catch(e => console.error('Error refreshing jobs:', e));
+          setShowCreditPost(false);
+          setSelectedInvoiceForPayment(null);
+          setSelectedCustomerForPayment(null);
+        }}
+        onSwitchToCash={() => {
+          setShowCreditPost(false);
+          setShowCashPayment(true);
+        }}
+        onClose={() => {
+          setShowCreditPost(false);
+          setSelectedInvoiceForPayment(null);
+          setSelectedCustomerForPayment(null);
         }}
       />
     </div>

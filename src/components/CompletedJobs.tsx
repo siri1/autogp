@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -115,15 +115,61 @@ const SAMPLE_COMPLETED_JOBS: CompletedJob[] = [
 ];
 
 export default function CompletedJobs({
-  completedJobs = SAMPLE_COMPLETED_JOBS,
+  completedJobs: propCompletedJobs,
   onJobsChange,
   jobs: fullJobs = [],
   onInvoiceCreated,
 }: CompletedJobsProps) {
-  const [jobs, setJobs] = useState<CompletedJob[]>(completedJobs);
+  const [jobs, setJobs] = useState<CompletedJob[]>([]);
   const [selectedJob, setSelectedJob] = useState<CompletedJob | null>(null);
   const [showDetails, setShowDetails] = useState(false);
   const [filter, setFilter] = useState<'all' | 'paid' | 'pending' | 'credit'>('all');
+  const [loading, setLoading] = useState(true);
+
+  // Fetch completed jobs from database on mount
+  useEffect(() => {
+    const loadCompletedJobs = async () => {
+      try {
+        setLoading(true);
+        // Get all jobs from database and filter for completed ones
+        const res = await fetch('/api/jobs');
+        const allJobs = await res.json();
+
+        // Filter for completed jobs and transform to CompletedJob format
+        const completed = allJobs
+          .filter((job: any) => job.status === 'completed' || job.cardStatus === 'COMPLETED')
+          .map((job: any) => ({
+            id: job.id,
+            jobNumber: job.jobNumber,
+            vehiclePlate: job.vehiclePlate,
+            vehicleMake: job.vehicleMake,
+            vehicleModel: job.vehicleModel,
+            ownerName: job.customerName,
+            ownerPhone: '',
+            technicianName: job.assignedTechnicianName || 'Unassigned',
+            serviceType: 'Service',
+            dateStarted: job.startDate,
+            dateCompleted: job.actualCompletionDate || job.startDate,
+            hoursWorked: 0,
+            frtHours: 0,
+            invoiceNumber: '', // Will be set when invoiced
+            invoiceTotal: Number(job.total) || 0,
+            paymentStatus: job.invoiceId ? (job.cardStatus === 'PAID' ? 'paid' : 'pending') : 'pending',
+            notes: job.notes || '',
+          }));
+
+        setJobs(completed);
+      } catch (err) {
+        console.error('Failed to load completed jobs:', err);
+        // Fall back to props if provided
+        setJobs(propCompletedJobs || SAMPLE_COMPLETED_JOBS);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadCompletedJobs();
+  }, [propCompletedJobs]);
 
   const filteredJobs = filter === 'all'
     ? jobs
@@ -137,17 +183,61 @@ export default function CompletedJobs({
   const fmtAOA = (value: number) =>
     `AOA ${value.toLocaleString('pt-AO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-  const handleCreateInvoice = (completedJob: CompletedJob) => {
-    const fullJob = fullJobs.find(j => j.jobNumber === completedJob.jobNumber);
-    if (!fullJob) {
-      alert(`Cannot find job data for ${completedJob.jobNumber}. Please ensure the job was created through the quotations system.`);
-      return;
+  const handleCreateInvoice = async (completedJob: CompletedJob) => {
+    try {
+      let fullJob = fullJobs.find(j => j.jobNumber === completedJob.jobNumber);
+
+      // If job doesn't exist in database, create it first
+      if (!fullJob) {
+        console.log('Creating new job in database:', completedJob.jobNumber);
+        const jobData = {
+          jobNumber: completedJob.jobNumber,
+          customerId: 1,
+          customerName: completedJob.ownerName,
+          vehicleMake: completedJob.vehicleMake,
+          vehicleModel: completedJob.vehicleModel,
+          vehiclePlate: completedJob.vehiclePlate,
+          startDate: completedJob.dateStarted,
+          estimatedCompletionDate: completedJob.dateCompleted,
+          actualCompletionDate: completedJob.dateCompleted,
+          status: 'completed',
+          cardStatus: 'COMPLETED',
+          items: [],
+          subtotal: Math.round(completedJob.invoiceTotal / 1.14 * 100) / 100,
+          vatAmount: Math.round(completedJob.invoiceTotal * 0.14 * 100) / 100,
+          total: completedJob.invoiceTotal,
+          notes: completedJob.notes || '',
+        };
+
+        const res = await fetch('/api/jobs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(jobData),
+        });
+
+        if (!res.ok) {
+          const errData = await res.json();
+          throw new Error(errData.error || 'Failed to create job in database');
+        }
+
+        fullJob = await res.json();
+        console.log('Job created successfully:', fullJob);
+        alert(`Job ${completedJob.jobNumber} saved to database.\n\nGo to the Invoicing tab to review and create an invoice.`);
+        return;
+      }
+
+      // Job exists, check if already invoiced
+      if (fullJob?.status === 'invoiced') {
+        alert(`Job ${completedJob.jobNumber} has already been invoiced.`);
+        return;
+      }
+
+      // Call the callback for additional processing if needed
+      onInvoiceCreated?.(fullJob);
+    } catch (err) {
+      console.error('Error processing job for invoicing:', err);
+      alert(`Failed to process job: ${err instanceof Error ? err.message : 'Unknown error'}\n\nPlease check the browser console for more details.`);
     }
-    if (fullJob.status === 'invoiced') {
-      alert(`Job ${completedJob.jobNumber} has already been invoiced.`);
-      return;
-    }
-    onInvoiceCreated?.(fullJob);
   };
 
   return (
@@ -239,28 +329,33 @@ export default function CompletedJobs({
       {/* Jobs Table */}
       <Card>
         <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-slate-50 border-b">
-                <tr>
-                  <th className="px-4 py-3 text-left font-semibold">Job #</th>
-                  <th className="px-4 py-3 text-left font-semibold">Vehicle</th>
-                  <th className="px-4 py-3 text-left font-semibold">Owner</th>
-                  <th className="px-4 py-3 text-left font-semibold">Technician</th>
-                  <th className="px-4 py-3 text-right font-semibold">Amount</th>
-                  <th className="px-4 py-3 text-center font-semibold">Status</th>
-                  <th className="px-4 py-3 text-left font-semibold">Completed</th>
-                  <th className="px-4 py-3 text-center font-semibold">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {filteredJobs.length === 0 ? (
+          {loading ? (
+            <div className="px-4 py-8 text-center text-slate-500">
+              <p>Loading completed jobs from database...</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 border-b">
                   <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
-                      No jobs found
-                    </td>
+                    <th className="px-4 py-3 text-left font-semibold">Job #</th>
+                    <th className="px-4 py-3 text-left font-semibold">Vehicle</th>
+                    <th className="px-4 py-3 text-left font-semibold">Owner</th>
+                    <th className="px-4 py-3 text-left font-semibold">Technician</th>
+                    <th className="px-4 py-3 text-right font-semibold">Amount</th>
+                    <th className="px-4 py-3 text-center font-semibold">Status</th>
+                    <th className="px-4 py-3 text-left font-semibold">Completed</th>
+                    <th className="px-4 py-3 text-center font-semibold">Action</th>
                   </tr>
-                ) : (
+                </thead>
+                <tbody className="divide-y">
+                  {filteredJobs.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                        No jobs found
+                      </td>
+                    </tr>
+                  ) : (
                   filteredJobs.map(job => (
                     <tr key={job.id} className="hover:bg-slate-50">
                       <td className="px-4 py-3">
@@ -339,10 +434,11 @@ export default function CompletedJobs({
                       </td>
                     </tr>
                   ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
         </CardContent>
       </Card>
 

@@ -21,6 +21,7 @@ interface PaymentRecordingDialogProps {
     customerName: string;
     total: number;
     status: string;
+    customerId?: number;
   } | null;
   onPaymentRecorded?: (payment: any) => void;
 }
