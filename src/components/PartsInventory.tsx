@@ -645,7 +645,12 @@ export default function PartsInventory({ parts: propParts, onPartsChange }: Part
       doc.text(`Notes: ${quote.notes}`, 20, finalY + 25);
     }
 
-    doc.save(`quotation-${quote.quoteNumber}.pdf`);
+    // Open PDF in new browser tab instead of downloading
+    const pdfBlob = doc.output('blob');
+    const url = URL.createObjectURL(pdfBlob);
+    window.open(url, '_blank');
+    // Release memory after tab opens
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const exportPartsInvoicePDF = (quote: PartsQuote & { invoiceNumber?: string; invoiceDate?: string }) => {
@@ -702,7 +707,12 @@ export default function PartsInventory({ parts: propParts, onPartsChange }: Part
     doc.text('Bank: Banco de Investimento Angolano (BAI)', 20, paymentY + 5);
     doc.text('Account: (Please contact for bank details)', 20, paymentY + 10);
 
-    doc.save(`invoice-${quote.invoiceNumber || quote.quoteNumber}.pdf`);
+    // Open PDF in new browser tab instead of downloading
+    const pdfBlob = doc.output('blob');
+    const url = URL.createObjectURL(pdfBlob);
+    window.open(url, '_blank');
+    // Release memory after tab opens
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const getAvailableParts = () => {

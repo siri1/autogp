@@ -57,7 +57,6 @@ import MaintenancePacks from '@/components/MaintenancePacks';
 import WalkAroundInspection from '@/components/WalkAroundInspection';
 import ClockingSystem from '@/components/ClockingSystem';
 import InvoicingWorkflow from '@/components/InvoicingWorkflow';
-import CompletedJobs from '@/components/CompletedJobs';
 import ReportingModule from '@/components/ReportingModule';
 import TenantManagement from '@/components/TenantManagement';
 import GarageManagement from '@/components/GarageManagement';
@@ -104,8 +103,7 @@ const MENU_ITEMS: MenuItem[] = [
   { id: 'clocking',     labelKey: 'navClocking',     descKey: 'navClockingDesc',     icon: Clock },
 
   // ── Fulfillment ────────────────────────────────────────────────────
-  { id: 'completed-jobs', labelKey: 'navCompletedJobs', descKey: 'navCompletedJobsDesc', icon: CheckCircle2, group: 'Fulfillment' },
-  { id: 'invoicing',      labelKey: 'navInvoicing',     descKey: 'navInvoicingDesc',     icon: DollarSign },
+  { id: 'invoicing',      labelKey: 'navInvoicing',     descKey: 'navInvoicingDesc',     icon: DollarSign,    group: 'Fulfillment' },
 
   // ── Analytics ──────────────────────────────────────────────────────
   { id: 'kpis',         labelKey: 'navKpis',         descKey: 'navKpisDesc',         icon: BarChart3,     group: 'Analytics' },
@@ -140,10 +138,15 @@ export default function Home() {
   const [sharedQuotations, setSharedQuotations] = useState<Quotation[]>([]);
   const [sharedAppointments, setSharedAppointments] = useState<Appointment[]>([]);
   const [sharedVehiclesInService, setSharedVehiclesInService] = useState<VehicleInService[]>([]);
-  const [sharedCompletedJobs, setSharedCompletedJobs] = useState<any[]>([]);
   const [sharedInvoices, setSharedInvoices] = useState<Invoice[]>(SAMPLE_INVOICES);
   const [sharedTransactions, setSharedTransactions] = useState<AccountingTransaction[]>([]);
   const [pendingInspectionAppointment, setPendingInspectionAppointment] = useState<Appointment | null>(null);
+  const [appointmentError, setAppointmentError] = useState<{
+    type: 'DOUBLE_BOOKING' | 'VALIDATION' | 'SERVER_ERROR'
+    message: string
+    conflictTime?: string
+    conflictAdvisor?: string
+  } | null>(null);
 
   const fetchCustomers = async () => {
     try {
@@ -492,16 +495,56 @@ export default function Home() {
               fetch('/api/vehicles', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(vehicles) });
             }}
             appointments={sharedAppointments}
-            onAppointmentsChange={(appointments) => {
+            onAppointmentsChange={async (appointments) => {
               console.log('Saving appointments:', appointments.length);
               setSharedAppointments(appointments);
-              fetch('/api/appointments', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(appointments) })
-                .then(r => r.json())
-                .then(data => {
-                  if (data.error) console.error('Appointment save error:', data.error);
-                  else console.log('Appointments saved successfully');
-                })
-                .catch(e => console.error('Appointment save failed:', e));
+
+              try {
+                const response = await fetch('/api/appointments', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(appointments),
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                  const errorText = data.error || data.message || '';
+
+                  if (
+                    response.status === 409 ||
+                    errorText.toLowerCase().includes('double') ||
+                    errorText.toLowerCase().includes('booking')
+                  ) {
+                    setAppointmentError({
+                      type: 'DOUBLE_BOOKING',
+                      message: 'This time slot is already taken.',
+                      conflictTime: data.conflict?.time,
+                      conflictAdvisor: data.conflict?.advisor,
+                    });
+                  } else if (errorText.toLowerCase().includes('invalid enum')) {
+                    setAppointmentError({
+                      type: 'VALIDATION',
+                      message: 'Invalid form value: ' + errorText,
+                    });
+                  } else {
+                    setAppointmentError({
+                      type: 'SERVER_ERROR',
+                      message: errorText || 'Failed to save appointment.',
+                    });
+                  }
+                  return;
+                }
+
+                // Success path
+                setAppointmentError(null);
+                console.log('Appointment saved successfully:', data);
+              } catch (e) {
+                setAppointmentError({
+                  type: 'SERVER_ERROR',
+                  message: 'Network error. Please try again.',
+                });
+              }
             }}
             onVehicleInService={v => {
               const updated = [v, ...sharedVehiclesInService];
@@ -514,6 +557,8 @@ export default function Home() {
               setPendingInspectionAppointment(apt);
               setActiveView('inspection');
             }}
+            appointmentError={appointmentError}
+            onAppointmentErrorChange={setAppointmentError}
           />
         );
 
@@ -643,30 +688,8 @@ export default function Home() {
             jobs={sharedJobs}
             onJobCreated={job => setSharedJobs(prev => [job, ...prev])}
             onJobCompleted={(completedJob) => {
-              // Atomic transaction: Remove from in-service AND save completed job in a single operation
               const updatedInService = sharedVehiclesInService.filter(v => v.jobNumber !== completedJob.jobNumber);
-
-              setSharedCompletedJobs(prev => [completedJob, ...prev]);
               setSharedVehiclesInService(updatedInService);
-
-              console.log('Job completed and moved to Completed Jobs:', completedJob);
-
-              // Single API call for the collection transition (handles both removal and completion)
-              fetch('/api/job-collection-completion', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  completedJob,
-                  vehiclesInServiceAfterRemoval: updatedInService
-                })
-              })
-                .catch(err => {
-                  // Rollback on failure
-                  console.error('Failed to complete job collection:', err);
-                  setSharedVehiclesInService(sharedVehiclesInService);
-                  setSharedCompletedJobs(prev => prev.filter(j => j.jobNumber !== completedJob.jobNumber));
-                  alert('Error: Could not complete job transition. Please try again.');
-                });
             }}
             existingJobsCount={sharedJobs.length}
           />
@@ -749,49 +772,8 @@ export default function Home() {
       case 'accounting':
         return <ChartOfAccounts />;
 
-      case 'completed-jobs':
-        return (
-          <CompletedJobs
-            completedJobs={sharedCompletedJobs}
-            onJobsChange={(jobs) => setSharedCompletedJobs(jobs)}
-            jobs={sharedJobs}
-            onInvoiceCreated={async (fullJob) => {
-              try {
-                // Create invoice via API
-                const response = await fetch('/api/invoices', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    jobId: fullJob.id
-                  })
-                });
-
-                if (response.ok) {
-                  const newInvoice = await response.json();
-
-                  // Update local state
-                  const invoiceNumber = newInvoice.invoiceNumber;
-                  const invoice = convertJobToInvoice(fullJob, invoiceNumber);
-                  setSharedInvoices(prev => [...prev, invoice]);
-                  postTransaction(invoice.invoiceNumber, `Invoice - ${invoice.customerName}`, invoice.date, generateEntriesFromInvoice(invoice));
-                  setSharedJobs(prev => prev.map(j => j.jobNumber === fullJob.jobNumber ? { ...j, status: 'invoiced' as const } : j));
-
-                  alert(`Invoice ${invoiceNumber} created. Go to Invoicing tab to process payment.`);
-                } else {
-                  const error = await response.json();
-                  console.error('Failed to create invoice:', error);
-                  alert(`Error: ${error.error}`);
-                }
-              } catch (err) {
-                console.error('Error creating invoice:', err);
-                alert('Failed to create invoice');
-              }
-            }}
-          />
-        );
-
       case 'invoicing':
-        return <InvoicingWorkflow />;
+        return <InvoicingWorkflow key={`invoicing-${sharedJobs.length}`} />;
 
       case 'fleet':
         return <FleetManagement />;

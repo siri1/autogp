@@ -22,6 +22,8 @@ import {
   ClipboardCheck,
   Plus,
   Trash2,
+  Package,
+  AlertCircle,
 } from 'lucide-react';
 import { quickExcelExport } from '@/lib/advanced-excel-export';
 import {
@@ -36,6 +38,7 @@ import {
 import LabourPickerDialog from '@/components/LabourPickerDialog';
 import PartsPickerDialog from '@/components/PartsPickerDialog';
 import ServiceCompletionReview from '@/components/ServiceCompletionReview';
+import JobClosureVerificationModal from '@/components/JobClosureVerificationModal';
 import { generateSafeId } from '@/lib/id-utils';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -283,6 +286,12 @@ export default function VehiclesInService({
   const [showCompletionReview, setShowCompletionReview] = useState(false);
   const [reviewVehicle, setReviewVehicle] = useState<VehicleInService | null>(null);
 
+  // Job closure modal - shows items before final completion
+  const [showJobClosureModal, setShowJobClosureModal] = useState(false);
+  const [closingVehicle, setClosingVehicle] = useState<VehicleInService | null>(null);
+  const [closureCheckResults, setClosureCheckResults] = useState<any | null>(null);
+  const [closureCheckLoading, setClosureCheckLoading] = useState(false);
+
   const handleStageChange = (id: number, stage: ServiceStage) => {
     const vehicle = records.find(r => r.id === id);
 
@@ -305,14 +314,62 @@ export default function VehiclesInService({
 
   // Single, atomic handler for the "waiting for collection" transition
   const handleCollectionTransition = async (vehicle: VehicleInService) => {
+    // Run pre-close validation
+    setClosureCheckLoading(true);
+    try {
+      const checkResponse = await fetch(`/api/jobs/${vehicle.jobNumber}/closure-check`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobNumber: vehicle.jobNumber })
+      });
+
+      const results = await checkResponse.json();
+      setClosureCheckResults(results);
+
+      if (results.blockers && results.blockers.length > 0) {
+        alert(`Cannot close job:\n\n${results.blockers.map((b: string) => `• ${b}`).join('\n')}`);
+        setClosureCheckLoading(false);
+        return;
+      }
+
+      // Open the closure modal to review items before final completion
+      setClosingVehicle(vehicle);
+      setShowJobClosureModal(true);
+    } catch (err) {
+      console.error('Closure check error:', err);
+      alert(`Failed to validate job closure: ${err instanceof Error ? err.message : 'Unknown error'}`);
+    } finally {
+      setClosureCheckLoading(false);
+    }
+  };
+
+  // Confirm job completion after reviewing items
+  const handleConfirmJobClosure = async () => {
+    if (!closingVehicle) return;
+
+    const vehicle = closingVehicle;
     const matchingJob = jobs.find(j => j.jobNumber === vehicle.jobNumber);
 
     try {
+      // Check for blockers one more time before closing
+      if (closureCheckResults?.blockers?.length > 0) {
+        alert(`Cannot close job due to:\n\n${closureCheckResults.blockers.map((b: string) => `• ${b}`).join('\n')}`);
+        return;
+      }
+
       // Calculate totals from pending items
       const items = vehicle.pendingJobItems || [];
       const subtotal = items.reduce((s: number, i: any) => s + (i.total || 0), 0);
       const vatAmount = Math.round(subtotal * 0.14 * 100) / 100;
       const total = subtotal + vatAmount;
+
+      console.log('Job closure request:', {
+        jobNumber: vehicle.jobNumber,
+        jobId: matchingJob?.id,
+        itemsCount: items.length,
+        total,
+        customerName: vehicle.ownerName
+      });
 
       // 1. Persist job completion to database with full vehicle data
       // API will upsert job and auto-create invoice in a transaction
@@ -339,12 +396,17 @@ export default function VehiclesInService({
         }
       );
 
+      console.log('Job closure response status:', response.status);
+
       if (!response.ok) {
         const error = await response.json();
-        throw new Error(error.error || 'Failed to complete job');
+        const errorMsg = error.error || `HTTP ${response.status}: ${response.statusText}`;
+        console.error('Job closure error response:', error);
+        throw new Error(errorMsg);
       }
 
       const data = await response.json();
+      console.log('Job closure success:', data);
 
       // 2. Build completion data for local state (matchingJob is optional)
       const completionData = buildCompletionData(vehicle, matchingJob || undefined);
@@ -358,9 +420,17 @@ export default function VehiclesInService({
         invoice: data.invoice,
         invoiceCreated: data.isNew,
       });
+
+      alert(`✓ Ordem de trabalho ${vehicle.jobNumber} encerrada com sucesso!\nFatura: ${data.invoice?.invoiceNumber}`);
+
+      // Close modal after successful completion
+      setShowJobClosureModal(false);
+      setClosingVehicle(null);
+      setClosureCheckResults(null);
     } catch (err) {
       console.error('Error completing job:', err);
-      alert(`Failed to complete job: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      const errorMsg = err instanceof Error ? err.message : 'Unknown error';
+      alert(`Erro ao encerrar a ordem de trabalho:\n\n${errorMsg}\n\nVerifique os registos da browser console para mais detalhes.`);
     }
   };
 
@@ -645,13 +715,13 @@ export default function VehiclesInService({
               <div className="flex gap-4 overflow-x-auto pb-4">
                 {(['waiting-for-walkaround', 'waiting-for-approval', 'on-bay', 'diagnosis', 'quality-control', 'washing', 'waiting-for-collection'] as const).map(stage => {
                   const stageLabel: Record<typeof stage, string> = {
-                    'waiting-for-walkaround': 'Waiting for Walk-Around',
-                    'waiting-for-approval': 'Waiting for Approval',
-                    'on-bay': 'On Bay',
-                    'diagnosis': 'Diagnosis',
-                    'quality-control': 'Quality Control',
-                    'washing': 'Washing',
-                    'waiting-for-collection': 'Waiting for Collection',
+                    'waiting-for-walkaround': t.visWaitingWalkaround,
+                    'waiting-for-approval': t.visWaitingApproval,
+                    'on-bay': t.visOnBay,
+                    'diagnosis': t.visDiagnosis,
+                    'quality-control': t.visQualityControl,
+                    'washing': t.visWashing,
+                    'waiting-for-collection': t.visWaitingCollection,
                   };
                   const stageVehicles = sorted.filter(v => v.stage === stage);
                   return (
@@ -959,6 +1029,236 @@ export default function VehiclesInService({
           <PartsPickerDialog open={showApprovalPartsPicker} onClose={() => setShowApprovalPartsPicker(false)}
             parts={parts}
             onAdd={items => setApprovalJobItems(prev => [...prev, ...items])} />
+          {/* Job Closure Modal - Review items before finalizing */}
+          <JobClosureVerificationModal
+            isOpen={showJobClosureModal}
+            jobData={closingVehicle ? {
+              jobNumber: closingVehicle.jobNumber,
+              vehiclePlate: closingVehicle.plate,
+              vehicleMake: closingVehicle.make,
+              vehicleModel: closingVehicle.model,
+              customerName: closingVehicle.ownerName,
+              assignedTechnicianName: closingVehicle.technicianName,
+              items: closingVehicle.pendingJobItems || [],
+              subtotal: (closingVehicle.pendingJobItems || []).reduce((s: number, i: any) => s + (i.total || 0), 0),
+              vatAmount: Math.round((closingVehicle.pendingJobItems || []).reduce((s: number, i: any) => s + (i.total || 0), 0) * 0.14 * 100) / 100,
+              total: (() => {
+                const sub = (closingVehicle.pendingJobItems || []).reduce((s: number, i: any) => s + (i.total || 0), 0);
+                const vat = Math.round(sub * 0.14 * 100) / 100;
+                return sub + vat;
+              })(),
+            } : null}
+            onClose={() => {
+              setShowJobClosureModal(false);
+              setClosingVehicle(null);
+              setClosureCheckResults(null);
+            }}
+            onConfirm={handleConfirmJobClosure}
+          />
+
+          {/* Legacy Dialog - will be removed */}
+          <Dialog open={false} onOpenChange={() => {}}>
+            <DialogContent className="sm:max-w-2xl max-h-[80vh] overflow-y-auto hidden">
+              <DialogHeader>
+                <DialogTitle>Finalizar Ordem de Trabalho</DialogTitle>
+                <DialogDescription>
+                  Revise os serviços e peças antes de finalizar a fatura
+                </DialogDescription>
+              </DialogHeader>
+
+              {closingVehicle && (() => {
+                const items = closingVehicle.pendingJobItems || [];
+                const subtotal = items.reduce((s: number, i: any) => s + (i.total || 0), 0);
+                const vatAmount = Math.round(subtotal * 0.14 * 100) / 100;
+                const total = subtotal + vatAmount;
+
+                const laborItems = items.filter((i: any) => i.isLabor);
+                const partItems = items.filter((i: any) => !i.isLabor);
+
+                return (
+                  <div className="space-y-6">
+                    {/* Vehicle Info */}
+                    <div className="bg-slate-50 p-4 rounded-lg">
+                      <div className="grid grid-cols-2 gap-4 text-sm">
+                        <div>
+                          <p className="text-slate-500 text-xs">Veículo</p>
+                          <p className="font-semibold">{closingVehicle.make} {closingVehicle.model}</p>
+                          <p className="text-slate-600">{closingVehicle.plate}</p>
+                        </div>
+                        <div>
+                          <p className="text-slate-500 text-xs">Cliente</p>
+                          <p className="font-semibold">{closingVehicle.ownerName}</p>
+                          <p className="text-slate-600">Trabalho: {closingVehicle.jobNumber}</p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Labour Section */}
+                    {laborItems.length > 0 && (
+                      <div>
+                        <h3 className="font-semibold text-slate-900 mb-3 flex items-center gap-2">
+                          <Wrench className="h-4 w-4" /> Mão-de-Obra ({laborItems.length})
+                        </h3>
+                        <div className="space-y-2 border rounded-lg">
+                          {laborItems.map((item: any, idx: number) => (
+                            <div key={idx} className="flex items-center justify-between p-3 border-b last:border-b-0 hover:bg-slate-50">
+                              <div className="flex-1">
+                                <p className="font-medium text-sm">{item.description}</p>
+                                <p className="text-xs text-slate-500">{item.hours || item.frtHours || 0} horas</p>
+                              </div>
+                              <div className="text-right">
+                                <p className="font-semibold">{fmtAOA(item.total)}</p>
+                                <p className="text-xs text-slate-500">{fmtAOA(item.unitPrice)}/h</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Parts Section */}
+                    {partItems.length > 0 && (
+                      <div>
+                        <h3 className="font-semibold text-slate-900 mb-3 flex items-center gap-2">
+                          <Package className="h-4 w-4" /> Peças ({partItems.length})
+                        </h3>
+                        <div className="space-y-2 border rounded-lg">
+                          {partItems.map((item: any, idx: number) => (
+                            <div key={idx} className="flex items-center justify-between p-3 border-b last:border-b-0 hover:bg-slate-50">
+                              <div className="flex-1">
+                                <p className="font-medium text-sm">{item.description}</p>
+                                <p className="text-xs text-slate-500">Qtd: {item.quantity || item.qty || 1}</p>
+                              </div>
+                              <div className="text-right">
+                                <p className="font-semibold">{fmtAOA(item.total)}</p>
+                                <p className="text-xs text-slate-500">{fmtAOA(item.unitPrice)}/un</p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Empty State */}
+                    {items.length === 0 && (
+                      <div className="bg-amber-50 border border-amber-200 rounded-lg p-6 text-center">
+                        <AlertCircle className="h-8 w-8 text-amber-600 mx-auto mb-2" />
+                        <p className="text-amber-800 font-medium">Nenhum serviço adicionado</p>
+                        <p className="text-sm text-amber-700">Esta ordem de trabalho será faturada com valor 0 AOA</p>
+                      </div>
+                    )}
+
+                    {/* Totals */}
+                    {items.length > 0 && (
+                      <div className="bg-slate-100 p-4 rounded-lg space-y-2">
+                        <div className="flex justify-between text-sm">
+                          <span className="text-slate-600">Subtotal</span>
+                          <span className="font-medium">{fmtAOA(subtotal)}</span>
+                        </div>
+                        <div className="flex justify-between text-sm">
+                          <span className="text-slate-600">IVA (14%)</span>
+                          <span className="font-medium">{fmtAOA(vatAmount)}</span>
+                        </div>
+                        <div className="flex justify-between text-lg border-t pt-2 font-bold">
+                          <span>Total</span>
+                          <span className="text-green-600">{fmtAOA(total)}</span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Pre-Close Checklist */}
+                    {closureCheckResults && (
+                      <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 space-y-2">
+                        <p className="text-sm font-semibold text-blue-900 mb-3">Verificação de Encerramento</p>
+
+                        {/* Gates */}
+                        <div className="space-y-2 text-sm">
+                          <div className="flex items-center gap-2">
+                            {closureCheckResults.gates.jobCardStatus && closureCheckResults.gates.jobCardStatus !== 'INVOICED' ?
+                              <CheckCircle2 className="h-4 w-4 text-green-600" /> :
+                              <AlertCircle className="h-4 w-4 text-red-600" />}
+                            <span className={closureCheckResults.gates.jobCardStatus && closureCheckResults.gates.jobCardStatus !== 'INVOICED' ? 'text-green-700' : 'text-red-700'}>
+                              Status: {closureCheckResults.gates.jobCardStatus}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {closureCheckResults.gates.customerExists ?
+                              <CheckCircle2 className="h-4 w-4 text-green-600" /> :
+                              <AlertCircle className="h-4 w-4 text-red-600" />}
+                            <span className={closureCheckResults.gates.customerExists ? 'text-green-700' : 'text-red-700'}>
+                              Cliente: {closureCheckResults.gates.customerName || 'Não encontrado'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {closureCheckResults.gates.itemsPresent ?
+                              <CheckCircle2 className="h-4 w-4 text-green-600" /> :
+                              <AlertCircle className="h-4 w-4 text-amber-600" />}
+                            <span className={closureCheckResults.gates.itemsPresent ? 'text-green-700' : 'text-amber-700'}>
+                              Itens: {closureCheckResults.gates.itemsCount} item{closureCheckResults.gates.itemsCount !== 1 ? 's' : ''} {!closureCheckResults.gates.itemsPresent ? '(será faturado com valor 0)' : ''}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {closureCheckResults.gates.invoiceStatus === 'PAID' || closureCheckResults.gates.invoiceStatus === 'POSTED_TO_ACCOUNT' ?
+                              <CheckCircle2 className="h-4 w-4 text-green-600" /> :
+                              <AlertCircle className="h-4 w-4 text-blue-600" />}
+                            <span className={closureCheckResults.gates.invoiceStatus === 'PAID' ? 'text-green-700' : 'text-blue-700'}>
+                              Fatura: {closureCheckResults.gates.invoiceStatus || 'Será criada'} ({closureCheckResults.gates.invoiceNumber})
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {closureCheckResults.gates.requiredFieldsPresent.technicianName ?
+                              <CheckCircle2 className="h-4 w-4 text-green-600" /> :
+                              <AlertCircle className="h-4 w-4 text-amber-600" />}
+                            <span className={closureCheckResults.gates.requiredFieldsPresent.technicianName ? 'text-green-700' : 'text-amber-700'}>
+                              Técnico: {closureCheckResults.gates.requiredFieldsPresent.technicianName ? 'Registado' : 'Não definido'}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Warnings */}
+                        {closureCheckResults.warnings && closureCheckResults.warnings.length > 0 && (
+                          <div className="mt-3 pt-3 border-t border-blue-200 space-y-1 text-xs text-blue-800">
+                            {closureCheckResults.warnings.map((w: string, i: number) => (
+                              <div key={i} className="flex gap-2">
+                                <span>⚠️</span>
+                                <span>{w}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              <DialogFooter>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setShowJobClosureModal(false);
+                    setClosingVehicle(null);
+                    setClosureCheckResults(null);
+                  }}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  onClick={handleConfirmJobClosure}
+                  disabled={closureCheckResults?.blockers?.length > 0}
+                  className="bg-green-600 hover:bg-green-700 text-white gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  Confirmar Encerramento
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
           <ServiceCompletionReview
             open={showCompletionReview}
             vehicle={reviewVehicle}

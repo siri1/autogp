@@ -94,8 +94,12 @@ export const exportToPDF = (data: ExportData) => {
     alternateRowStyles: { fillColor: [245, 247, 250] },
   });
 
-  // Save PDF
-  doc.save(filename);
+  // Open PDF in new browser tab instead of downloading
+  const pdfBlob = doc.output('blob');
+  const url = URL.createObjectURL(pdfBlob);
+  window.open(url, '_blank');
+  // Release memory after tab opens
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
 /**

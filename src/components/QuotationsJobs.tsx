@@ -333,59 +333,134 @@ export default function QuotationsJobs({
     });
   };
 
-  const approveQuotation = (quotationId: number) => {
-    setQuotations(prev =>
-      prev.map(q =>
-        q.id === quotationId
-          ? { ...q, status: 'approved' as const, approvedDate: new Date().toISOString().split('T')[0] }
-          : q
-      )
-    );
+  const approveQuotation = async (quotationId: number) => {
+    if (!process.env.NEXT_PUBLIC_DATABASE_URL) {
+      // Fallback for no-database mode: client-side approval only
+      setQuotations(prev =>
+        prev.map(q =>
+          q.id === quotationId
+            ? { ...q, status: 'approved' as const, approvedDate: new Date().toISOString().split('T')[0] }
+            : q
+        )
+      );
+      return;
+    }
+
+    try {
+      const response = await fetch(`/api/quotations/${quotationId}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quotationId, approvedDate: new Date().toISOString() })
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        alert(`Error approving quotation: ${error.error}`);
+        return;
+      }
+
+      const result = await response.json();
+
+      if (result.action === 'created') {
+        // New job was created
+        const newJob: Job = {
+          id: result.job.id,
+          quotationNumber: '',
+          customerName: result.job.customerName,
+          vehicleMake: '',
+          vehicleModel: '',
+          vehiclePlate: result.job.vehiclePlate,
+          startDate: new Date().toISOString().split('T')[0],
+          estimatedCompletionDate: '',
+          status: 'pending',
+          invoiceNumber: '',
+          paymentStatus: 'unpaid',
+          jobNumber: result.job.jobNumber,
+          customerId: 0,
+          items: [],
+          subtotal: 0,
+          vatAmount: 0,
+          total: 0,
+          actualCompletionDate: undefined,
+          assignedTechnicianName: ''
+        };
+
+        setJobs(prev => [newJob, ...prev]);
+
+        // Remove quotation
+        setQuotations(prev => prev.filter(q => q.id !== quotationId));
+
+        // Show success alert
+        alert(
+          `✓ Job Card Created\n\n` +
+          `Job: ${result.job.jobNumber}\n` +
+          `Vehicle: ${result.numberPlate}\n` +
+          `Customer: ${result.job.customerName}`
+        );
+      } else if (result.action === 'merged') {
+        // Items were merged into existing job
+        // Remove quotation
+        setQuotations(prev => prev.filter(q => q.id !== quotationId));
+
+        // Update existing job with new totals
+        setJobs(prev =>
+          prev.map(j =>
+            j.jobNumber === result.existingJob.jobNumber
+              ? {
+                  ...j,
+                  total: parseFloat(String(result.mergeDetails.newJobTotal)) || j.total,
+                  items: Array.isArray(j.items)
+                    ? [...j.items, ...(result.job.items || [])]
+                    : result.job.items || []
+                }
+              : j
+          )
+        );
+
+        // Show merge alert
+        alert(
+          `ℹ Items Merged\n\n` +
+          `Vehicle ${result.numberPlate} already has active job ${result.existingJob.jobNumber}.\n\n` +
+          `${result.mergeDetails.mergedItemsCount} items added to existing workflow.\n` +
+          `New total: ${result.mergeDetails.newJobTotal.toLocaleString('pt-AO', { minimumFractionDigits: 2 })} AOA`
+        );
+      }
+    } catch (err) {
+      console.error('Failed to approve quotation:', err);
+      alert(`Failed to approve quotation: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   const convertToJob = async (quotation: Quotation) => {
-    // Check if customer account is suspended
-    if (process.env.NEXT_PUBLIC_DATABASE_URL) {
-      try {
-        const accountResponse = await fetch(`/api/customers/${quotation.customerId}/account`);
-        if (accountResponse.ok) {
-          const accountData = await accountResponse.json();
-          if (accountData.account.accountStatus === 'suspended') {
-            alert(
-              `Cannot create job: Customer account is suspended.\n\n` +
-              `Credit Limit: ${accountData.account.creditLimit.toLocaleString('pt-AO', { minimumFractionDigits: 2 })}\n` +
-              `Outstanding: ${accountData.account.totalOutstanding.toLocaleString('pt-AO', { minimumFractionDigits: 2 })}\n\n` +
-              `Please collect outstanding payments before creating new jobs.`
-            );
-            return;
+    // Note: With new approval flow, jobs are created/merged during approval.
+    // This function is for legacy support of client-side approved quotations.
+    // In database mode, this should not be reached.
+
+    if (!process.env.NEXT_PUBLIC_DATABASE_URL) {
+      // Fallback for no-database mode: create job client-side
+      // Check if customer account is suspended
+      const jobNumber = generateJobNumber(jobs.length);
+      const job = convertQuotationToJob(quotation, jobNumber, 1, 'Mike Rodriguez');
+
+      setJobs(prev => [job, ...prev]);
+
+      // Sync job items to the corresponding vehicle in service
+      if (vehiclesInService && onVehiclesInServiceChange) {
+        const updatedVehicles = vehiclesInService.map(v => {
+          // Match vehicle by plate or quotation number
+          if (v.plate === quotation.vehiclePlate || v.jobNumber === quotation.quotationNumber) {
+            return { ...v, pendingJobItems: quotation.items };
           }
-        }
-      } catch (err) {
-        console.warn('Could not check customer account status:', err);
+          return v;
+        });
+        onVehiclesInServiceChange(updatedVehicles);
       }
+
+      // Remove quotation from list when converted to job
+      setQuotations(prev =>
+        prev.filter(q => q.id !== quotation.id)
+      );
     }
-
-    const jobNumber = generateJobNumber(jobs.length);
-    const job = convertQuotationToJob(quotation, jobNumber, 1, 'Mike Rodriguez');
-
-    setJobs(prev => [job, ...prev]);
-
-    // Sync job items to the corresponding vehicle in service
-    if (vehiclesInService && onVehiclesInServiceChange) {
-      const updatedVehicles = vehiclesInService.map(v => {
-        // Match vehicle by plate or quotation number
-        if (v.plate === quotation.vehiclePlate || v.jobNumber === quotation.quotationNumber) {
-          return { ...v, pendingJobItems: quotation.items };
-        }
-        return v;
-      });
-      onVehiclesInServiceChange(updatedVehicles);
-    }
-
-    // Remove quotation from list when converted to job
-    setQuotations(prev =>
-      prev.filter(q => q.id !== quotation.id)
-    );
   };
 
   const updateJobStatus = (jobId: number, status: Job['status']) => {

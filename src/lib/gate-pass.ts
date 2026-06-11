@@ -119,7 +119,11 @@ export const exportGatePassToPDF = (gatePass: GatePass) => {
   doc.setFontSize(8);
   doc.setTextColor(128, 128, 128);
   doc.text(`Generated: ${new Date().toLocaleString()}`, 20, pageHeight - 10);
-  
-  // Download
-  doc.save(`gate-pass-${gatePass.gatePassNumber}.pdf`);
+
+  // Open PDF in new browser tab instead of downloading
+  const pdfBlob = doc.output('blob');
+  const url = URL.createObjectURL(pdfBlob);
+  window.open(url, '_blank');
+  // Release memory after tab opens
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };

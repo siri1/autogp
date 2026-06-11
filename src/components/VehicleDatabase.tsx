@@ -31,6 +31,7 @@ import {
   Clock,
   AlertCircle,
   UserCog,
+  FileText,
 } from 'lucide-react';
 import type { CRMCustomer } from '@/lib/crm-data';
 import { fullName } from '@/lib/crm-data';
@@ -73,6 +74,7 @@ export interface ServiceRecord {
   status: 'completed' | 'invoiced' | 'in-progress' | 'pending';
   customerRating?: number;
   customerFeedback?: string;
+  walkaroundPdfUrl?: string;
   items: { description: string; qty: number; unitPrice: number; total: number; isLabor: boolean }[];
 }
 
@@ -665,6 +667,20 @@ export default function VehicleDatabase({ customers = [], vehicles: vehiclesProp
                           {record.customerFeedback && (
                             <span className="text-sm text-slate-500 italic">"{record.customerFeedback}"</span>
                           )}
+                        </div>
+                      )}
+                      {/* View Walkaround PDF */}
+                      {record.walkaroundPdfUrl && (
+                        <div className="mt-4 pt-3 border-t">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => window.open(record.walkaroundPdfUrl, '_blank')}
+                            className="flex items-center gap-2"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                            View Walkaround PDF
+                          </Button>
                         </div>
                       )}
                     </CardContent>

@@ -34,9 +34,15 @@ export async function POST(req: Request) {
     }
 
     // Fetch the job
+    console.log('Creating invoice for jobId:', jobId, 'type:', typeof jobId);
+    const parsedJobId = parseInt(jobId);
+    console.log('Parsed jobId:', parsedJobId);
+
     const job = await prisma.job.findUnique({
-      where: { id: parseInt(jobId) }
+      where: { id: parsedJobId }
     });
+
+    console.log('Job lookup result:', job ? `Found job ${job.jobNumber}` : 'Job not found');
 
     // Fetch the customer separately
     let customer = null;
@@ -49,7 +55,7 @@ export async function POST(req: Request) {
     if (!job) {
       await prisma.$disconnect();
       return NextResponse.json(
-        { error: 'Job not found' },
+        { error: `Job not found (jobId: ${jobId})` },
         { status: 404 }
       );
     }

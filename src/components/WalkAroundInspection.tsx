@@ -661,7 +661,13 @@ export default function WalkAroundInspection({
 
     // Export PDF on sign-off
     if (status === 'completed') {
-      exportInspectionPDF(inspection);
+      const pdfDataUrl = exportInspectionPDF(inspection, false);
+      if (pdfDataUrl) {
+        // Open in new tab for viewing
+        window.open(pdfDataUrl, '_blank');
+        // Add PDF URL to inspection for storage
+        inspection.walkaroundPdfUrl = pdfDataUrl;
+      }
       // Add vehicle to in-service list for quotation workflow
       if (pickedAppointment && onVehicleInService) {
         onVehicleInService({
@@ -708,9 +714,24 @@ export default function WalkAroundInspection({
     setSelectedServiceAdvisor('');
   };
 
-  const sendForApproval = () => {
+  const sendForApproval = async () => {
     if (!pendingJobData || postJobItems.length === 0) return;
     const { inspection, appointment } = pendingJobData;
+
+    // Check for active job with same plate
+    try {
+      const checkResponse = await fetch(`/api/jobs/active-by-plate?plate=${encodeURIComponent(appointment.vehiclePlate)}`);
+      if (checkResponse.ok) {
+        const { active, job } = await checkResponse.json();
+        if (active) {
+          alert(`Vehicle ${appointment.vehiclePlate} already has active job card ${job.jobNumber} (${job.cardStatus}). Please complete or invoice that job before creating a new one.`);
+          return;
+        }
+      }
+    } catch (e) {
+      console.error('Failed to check active jobs:', e);
+      // Continue anyway if the check fails
+    }
 
     // Export quotation PDF
     const { subtotal, vatAmount, total } = calculateQuotationTotals(postJobItems, 0.14);

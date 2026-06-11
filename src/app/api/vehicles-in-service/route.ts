@@ -42,6 +42,31 @@ export async function POST(req: Request) {
 
     const prisma = createPrisma();
 
+    // Check for active jobs with same plate (different jobNumber)
+    for (const vis of items) {
+      const activeJob = await prisma.job.findFirst({
+        where: {
+          vehiclePlate: { equals: vis.plate, mode: 'insensitive' },
+          cardStatus: { notIn: ['INVOICED', 'PAID'] },
+          NOT: { jobNumber: vis.jobNumber } // allow update of own record
+        },
+        select: {
+          jobNumber: true,
+          cardStatus: true
+        }
+      });
+
+      if (activeJob) {
+        await prisma.$disconnect();
+        return NextResponse.json(
+          {
+            error: `Plate ${vis.plate} already has active job ${activeJob.jobNumber} (${activeJob.cardStatus})`
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     // Upsert instead of delete-all - preserve existing records
     let created = 0, updated = 0;
 

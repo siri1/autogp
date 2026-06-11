@@ -5,7 +5,7 @@ import { type VehicleInspection, type DamageMarker } from '@/lib/vehicle-inspect
 const fmt = (n: number) =>
   n.toLocaleString('pt-AO', { minimumFractionDigits: 0 }) + ' AOA';
 
-export const exportInspectionPDF = (inspection: VehicleInspection) => {
+export const exportInspectionPDF = (inspection: VehicleInspection, download = false): string | void => {
   const doc = new jsPDF();
 
   // ── Header ────────────────────────────────────────────────────
@@ -106,5 +106,14 @@ export const exportInspectionPDF = (inspection: VehicleInspection) => {
     doc.line(110, sigY + 30, 180, sigY + 30);
   }
 
-  doc.save(`inspection-${inspection.inspectionNumber}.pdf`);
+  if (download) {
+    // Open PDF in new browser tab instead of downloading
+    const pdfBlob = doc.output('blob');
+    const url = URL.createObjectURL(pdfBlob);
+    window.open(url, '_blank');
+    // Release memory after tab opens
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } else {
+    return doc.output('dataurlstring');
+  }
 };

@@ -692,6 +692,10 @@ export const exportSystemDocumentation = () => {
   yPos += 5;
   doc.text('© 2024 Automotive Workshop Management System - All Rights Reserved', 105, yPos, { align: 'center' });
 
-  // Save the PDF
-  doc.save('automotive-workshop-system-documentation.pdf');
+  // Open PDF in new browser tab instead of downloading
+  const pdfBlob = doc.output('blob');
+  const url = URL.createObjectURL(pdfBlob);
+  window.open(url, '_blank');
+  // Release memory after tab opens
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };

@@ -16,6 +16,7 @@ import JobCardPreviewModal from '@/components/JobCardPreviewModal';
 import PaymentRecordingDialog from '@/components/PaymentRecordingDialog';
 import CashPaymentModal from '@/components/invoicing/CashPaymentModal';
 import CreditPostModal from '@/components/invoicing/CreditPostModal';
+import { quickExcelExport } from '@/lib/advanced-excel-export';
 
 interface Invoice {
   id: number;
@@ -365,6 +366,56 @@ export default function CustomerInvoicing() {
     }
   };
 
+  const downloadStatement = async (account: CreditAccount) => {
+    try {
+      const response = await fetch(`/api/customers/${account.id}/account`);
+      if (!response.ok) {
+        alert('Failed to fetch customer account data');
+        return;
+      }
+      const accountData = await response.json();
+      const invoices = accountData.invoices || [];
+
+      const headers = ['Invoice No.', 'Issue Date', 'Due Date', 'Amount (AOA)', 'Paid (AOA)', 'Balance (AOA)', 'Status'];
+
+      // Prepare statement rows as array of arrays
+      const statementRows: any[][] = invoices.map((inv: any) => [
+        inv.invoiceNumber,
+        new Date(inv.issuedAt).toLocaleDateString('pt-AO'),
+        inv.dueDate ? new Date(inv.dueDate).toLocaleDateString('pt-AO') : '-',
+        inv.amount || inv.total,
+        inv.paymentDate ? (inv.amount || inv.total) : 0,
+        inv.paymentDate ? 0 : (inv.amount || inv.total),
+        inv.status
+      ]);
+
+      // Add total row
+      const totalAmount = invoices.reduce((sum: number, inv: any) => sum + (inv.amount || inv.total || 0), 0);
+      const totalPaid = invoices.filter((inv: any) => inv.paymentDate).reduce((sum: number, inv: any) => sum + (inv.amount || inv.total || 0), 0);
+      const totalBalance = totalAmount - totalPaid;
+
+      statementRows.push([
+        'TOTAL',
+        '',
+        '',
+        totalAmount,
+        totalPaid,
+        totalBalance,
+        ''
+      ]);
+
+      quickExcelExport(
+        `${account.customerName} - Account Statement`,
+        headers,
+        statementRows,
+        `Statement-${account.customerName.replace(/\s+/g, '_')}-${new Date().toISOString().split('T')[0]}.xlsx`
+      );
+    } catch (e) {
+      console.error('Failed to download statement:', e);
+      alert('Failed to download statement');
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -700,8 +751,21 @@ export default function CustomerInvoicing() {
               <Card key={account.id} className="border-blue-200">
                 <CardHeader className="bg-blue-50">
                   <div className="flex items-center justify-between">
-                    <CardTitle className="text-lg">{account.customerName}</CardTitle>
-                    <Badge className="bg-blue-100 text-blue-700">{account.paymentTerms}</Badge>
+                    <div className="flex-1">
+                      <CardTitle className="text-lg">{account.customerName}</CardTitle>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge className="bg-blue-100 text-blue-700">{account.paymentTerms}</Badge>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => downloadStatement(account)}
+                        className="flex items-center gap-1"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Download Statement
+                      </Button>
+                    </div>
                   </div>
                 </CardHeader>
                 <CardContent className="pt-6">

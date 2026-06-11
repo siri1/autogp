@@ -55,6 +55,28 @@ export async function POST(req: Request) {
       );
     }
 
+    // Check for active job with same plate
+    const activeJobForPlate = await prisma.job.findFirst({
+      where: {
+        vehiclePlate: { equals: jobData.vehiclePlate, mode: 'insensitive' },
+        cardStatus: { notIn: ['INVOICED', 'PAID'] }
+      },
+      select: {
+        jobNumber: true,
+        cardStatus: true
+      }
+    });
+
+    if (activeJobForPlate) {
+      await prisma.$disconnect();
+      return NextResponse.json(
+        {
+          error: `Plate ${jobData.vehiclePlate} already has active job ${activeJobForPlate.jobNumber} (${activeJobForPlate.cardStatus})`
+        },
+        { status: 409 }
+      );
+    }
+
     // Create job with default cardStatus
     const job = await prisma.job.create({
       data: {

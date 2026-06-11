@@ -1320,5 +1320,10 @@ export const exportUserGuidePDF = () => {
   // ── Page footers ──────────────────────────────────────────────────────────
   pageFooter();
 
-  doc.save('autogp-user-guide.pdf');
+  // Open PDF in new browser tab instead of downloading
+  const pdfBlob = doc.output('blob');
+  const url = URL.createObjectURL(pdfBlob);
+  window.open(url, '_blank');
+  // Release memory after tab opens
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };

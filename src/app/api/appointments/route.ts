@@ -1,27 +1,100 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { SAMPLE_APPOINTMENTS } from '@/components/AppointmentBooking';
-import createPrisma from '@/lib/db';
+import { PrismaClient } from '@/generated/prisma/client';
+import { PrismaPg } from '@prisma/adapter-pg';
 
-export async function GET() {
-  if (!process.env.DATABASE_URL) return NextResponse.json([]);
+function createPrisma() {
+  const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
+  return new PrismaClient({ adapter });
+}
+
+/**
+ * GET /api/appointments
+ * Fetch appointments with optional filtering
+ *
+ * Query params:
+ * - status: filter by status (PENDING, CONFIRMED, IN_PROGRESS, COMPLETED, CANCELLED, NO_SHOW)
+ * - technicianId: filter by assigned technician
+ * - customerId: filter by customer
+ * - date: filter by date (YYYY-MM-DD)
+ */
+export async function GET(request: NextRequest) {
+  const prisma = createPrisma();
+
   try {
-    const prisma = createPrisma();
-    const rows = await prisma.appointment.findMany({ orderBy: { id: 'asc' } });
+    const { searchParams } = new URL(request.url);
+    const status = searchParams.get('status');
+    const technicianIdStr = searchParams.get('technicianId');
+    const customerIdStr = searchParams.get('customerId');
+    const dateStr = searchParams.get('date');
+
+    const where: any = {};
+
+    if (status) {
+      where.status = status;
+    }
+
+    if (technicianIdStr) {
+      where.assignedTechnicianId = parseInt(technicianIdStr, 10);
+    }
+
+    if (customerIdStr) {
+      where.customerId = parseInt(customerIdStr, 10);
+    }
+
+    if (dateStr) {
+      // Parse date (YYYY-MM-DD format) and fetch appointments for that day
+      const [year, month, day] = dateStr.split('-').map(Number);
+      if (year && month && day) {
+        const targetDate = new Date(year, month - 1, day);
+        const nextDay = new Date(targetDate);
+        nextDay.setDate(nextDay.getDate() + 1);
+
+        where.date = {
+          gte: targetDate,
+          lt: nextDay,
+        };
+      }
+    }
+
+    const appointments = await prisma.appointment.findMany({
+      where,
+      orderBy: { date: 'asc' },
+      include: {
+        assignedTechnician: true,
+        serviceAdvisor: true,
+        jobCard: true,
+        quotation: true,
+      },
+    });
+
     await prisma.$disconnect();
-    return NextResponse.json(rows);
-  } catch (e) {
-    console.error('Appointments GET error:', e);
-    return NextResponse.json([], { status: 500 });
+    return NextResponse.json(appointments);
+  } catch (error) {
+    await prisma.$disconnect();
+    console.error('Appointments GET error:', error);
+    return NextResponse.json(
+      { error: 'Internal server error' },
+      { status: 500 }
+    );
   }
 }
 
-export async function POST(req: Request) {
-  if (!process.env.DATABASE_URL) return NextResponse.json({ ok: true });
+/**
+ * POST /api/appointments
+ * Create or update appointments (upsert pattern)
+ *
+ * Request body: Array of appointment objects
+ */
+export async function POST(request: NextRequest) {
+  const prisma = createPrisma();
+
   try {
-    const items = await req.json();
+    const items = await request.json();
 
     // Validate is array
     if (!Array.isArray(items)) {
+      await prisma.$disconnect();
       return NextResponse.json(
         { error: 'Request body must be an array of appointments' },
         { status: 400 }
@@ -31,52 +104,132 @@ export async function POST(req: Request) {
     console.log(`Appointments POST: syncing ${items.length} appointments`);
 
     // Validate required fields
-    const invalid = items.filter((a: any) => !a.appointmentNumber || !a.date || !a.time || !a.customerId || !a.customerName);
+    const invalid = items.filter(
+      (a: any) =>
+        !a.appointmentNumber ||
+        !a.date ||
+        !a.time ||
+        !a.customerId ||
+        !a.customerName
+    );
     if (invalid.length > 0) {
-      console.warn(`Appointments POST: ${invalid.length} appointments missing required fields`);
+      await prisma.$disconnect();
+      console.warn(
+        `Appointments POST: ${invalid.length} appointments missing required fields`
+      );
       return NextResponse.json(
         {
           error: `${invalid.length} appointments missing required fields: appointmentNumber, date, time, customerId, customerName`,
-          invalidCount: invalid.length
+          invalidCount: invalid.length,
         },
         { status: 400 }
       );
     }
 
-    const prisma = createPrisma();
+    // Validate enum fields
+    const validStatuses = [
+      'PENDING',
+      'CONFIRMED',
+      'IN_PROGRESS',
+      'COMPLETED',
+      'CANCELLED',
+      'NO_SHOW',
+    ];
+    const validServiceTypes = [
+      'GENERAL_SERVICE',
+      'REPAIR',
+      'WARRANTY',
+      'BODY_WORK',
+      'ELECTRICAL',
+      'TYRES',
+      'INSPECTION',
+      'OTHER',
+    ];
 
-    // Deduplicate by appointmentNumber (keep last occurrence) - prevent duplicates
+    const enumErrors = items.filter((a: any) => {
+      if (a.status && !validStatuses.includes(a.status)) return true;
+      if (a.serviceType && !validServiceTypes.includes(a.serviceType)) return true;
+      return false;
+    });
+
+    if (enumErrors.length > 0) {
+      await prisma.$disconnect();
+      return NextResponse.json(
+        {
+          error: `Invalid enum values. Valid statuses: ${validStatuses.join(', ')}. Valid service types: ${validServiceTypes.join(', ')}`,
+          invalidCount: enumErrors.length,
+        },
+        { status: 400 }
+      );
+    }
+
+    // Deduplicate by appointmentNumber
     const uniqueItems: any[] = Array.from(
       new Map(items.map((a: any) => [a.appointmentNumber, a])).values()
     );
 
-    // Check for duplicate appointments (same vehicle, same day, within 2 hours)
-    const duplicateCheck = uniqueItems.filter((apt: any) => {
-      const existing = items.find((other: any) =>
-        other.vehiclePlate === apt.vehiclePlate &&
-        other.date === apt.date &&
-        other.appointmentNumber !== apt.appointmentNumber &&
-        Math.abs(parseInt(other.time.split(':')[0]) - parseInt(apt.time.split(':')[0])) < 2
-      );
-      return !!existing;
-    });
-
-    if (duplicateCheck.length > 0) {
-      console.warn(`Appointments POST: ${duplicateCheck.length} potential duplicate appointments detected`);
-    }
-
-    // Upsert instead of delete - preserve existing records and add new ones
-    let created = 0, updated = 0;
+    // Check for double-booking (same vehicle, same day, overlapping times)
+    const errors: string[] = [];
 
     for (const apt of uniqueItems) {
+      // Convert date string to DateTime if needed
+      const appointmentDate = apt.date instanceof Date ? apt.date : new Date(apt.date);
+
+      // Check for double-booking
       const existing = await prisma.appointment.findFirst({
-        where: { appointmentNumber: apt.appointmentNumber }
+        where: {
+          vehiclePlate: apt.vehiclePlate,
+          date: {
+            gte: new Date(appointmentDate.getFullYear(), appointmentDate.getMonth(), appointmentDate.getDate()),
+            lt: new Date(appointmentDate.getFullYear(), appointmentDate.getMonth(), appointmentDate.getDate() + 1),
+          },
+          appointmentNumber: { not: apt.appointmentNumber },
+          status: { in: ['PENDING', 'CONFIRMED', 'IN_PROGRESS'] }, // Don't check completed/cancelled
+        },
+      });
+
+      if (existing) {
+        errors.push(
+          `Appointment ${apt.appointmentNumber}: Vehicle ${apt.vehiclePlate} already has appointment ${existing.appointmentNumber} on this date`
+        );
+      }
+    }
+
+    if (errors.length > 0) {
+      await prisma.$disconnect();
+      return NextResponse.json(
+        {
+          error: 'Double-booking detected',
+          errors,
+          errorCount: errors.length,
+        },
+        { status: 409 }
+      );
+    }
+
+    // Upsert appointments
+    let created = 0,
+      updated = 0;
+
+    for (const apt of uniqueItems) {
+      // Ensure date is a DateTime
+      if (!(apt.date instanceof Date)) {
+        apt.date = new Date(apt.date);
+      }
+
+      // Default enum values if not provided
+      if (!apt.status) apt.status = 'PENDING';
+      if (!apt.serviceType) apt.serviceType = 'GENERAL_SERVICE';
+      if (!apt.duration) apt.duration = 60;
+
+      const existing = await prisma.appointment.findFirst({
+        where: { appointmentNumber: apt.appointmentNumber },
       });
 
       if (existing) {
         await prisma.appointment.update({
           where: { id: existing.id },
-          data: apt
+          data: apt,
         });
         updated++;
       } else {
@@ -90,10 +243,11 @@ export async function POST(req: Request) {
       ok: true,
       created,
       updated,
-      duplicateWarnings: duplicateCheck.length
+      message: `Created ${created}, updated ${updated}`,
     });
-  } catch (e) {
-    const errorMsg = e instanceof Error ? e.message : String(e);
+  } catch (error) {
+    await prisma.$disconnect();
+    const errorMsg = error instanceof Error ? error.message : String(error);
     console.error('Appointment POST error:', errorMsg);
     return NextResponse.json({ error: errorMsg }, { status: 500 });
   }

@@ -2,9 +2,11 @@
 
 import React, { useState, useEffect } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useTechnicians, useServiceAdvisors } from '@/hooks/useUsers';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import VehicleReceptionForm from '@/components/VehicleReceptionForm';
 import {
   Dialog,
   DialogContent,
@@ -44,6 +46,7 @@ import { type VehicleInspection } from '@/lib/vehicle-inspection';
 import type { VehicleInService } from '@/components/VehiclesInService';
 import { type Vehicle } from '@/components/VehicleDatabase';
 import WalkAroundInspection from '@/components/WalkAroundInspection';
+import VehicleDefectMarking, { type DamageMarker } from '@/components/VehicleDefectMarking';
 import { type Part } from '@/components/PartsInventory';
 import LabourPickerDialog from '@/components/LabourPickerDialog';
 import PartsPickerDialog from '@/components/PartsPickerDialog';
@@ -59,6 +62,8 @@ import {
   exportInvoiceToPDF,
   exportQuotationToPDF,
 } from '@/lib/quotation-invoice';
+import { generateAppointmentSlipPDF } from '@/lib/appointment-slip';
+import CarReceptionSheet, { type CarReceptionSheetData } from '@/components/CarReceptionSheet';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -92,6 +97,31 @@ export interface Appointment {
   walkAroundInspectionId?: number;
 }
 
+// ── Status Enum Mapping ────────────────────────────────────────────────────
+// Reverse mapping: convert database enum values back to UI string values
+// Database enum → UI string (reverse of STATUS_TO_API)
+const STATUS_ENUM_TO_UI: Record<string, Appointment['status']> = {
+  'PENDING': 'scheduled',
+  'CONFIRMED': 'confirmed',
+  'IN_PROGRESS': 'in-progress',
+  'COMPLETED': 'completed',
+  'CANCELLED': 'cancelled',
+  'NO_SHOW': 'no-show',
+  // Passthrough for values already in UI format
+  'scheduled': 'scheduled',
+  'confirmed': 'confirmed',
+  'checked-in': 'checked-in',
+  'in-progress': 'in-progress',
+  'completed': 'completed',
+  'no-show': 'no-show',
+  'cancelled': 'cancelled',
+};
+
+// Convert database enum status to UI string status
+const normalizeStatus = (status: any): Appointment['status'] => {
+  return STATUS_ENUM_TO_UI[status] || 'scheduled';
+};
+
 // ── Sample data ────────────────────────────────────────────────────────────
 
 export const SAMPLE_APPOINTMENTS: Appointment[] = [
@@ -108,7 +138,7 @@ export const SAMPLE_APPOINTMENTS: Appointment[] = [
     vehicleMake: 'Toyota',
     vehicleModel: 'Hilux',
     vehiclePlate: 'LD-12-34-AB',
-    serviceType: 'Oil Change & Inspection',
+    serviceType: 'GENERAL_SERVICE',
     description: 'Regular maintenance - oil change and full vehicle inspection',
     assignedTechnicianName: 'Mike Rodriguez',
     status: 'scheduled',
@@ -129,7 +159,7 @@ export const SAMPLE_APPOINTMENTS: Appointment[] = [
     vehicleMake: 'BMW',
     vehicleModel: '320i',
     vehiclePlate: 'LD-45-67-CD',
-    serviceType: 'Brake Service',
+    serviceType: 'REPAIR',
     description: 'Brake pads replacement and brake fluid change',
     assignedTechnicianName: 'Sarah Chen',
     status: 'scheduled',
@@ -149,7 +179,7 @@ export const SAMPLE_APPOINTMENTS: Appointment[] = [
     vehicleMake: 'Mercedes',
     vehicleModel: 'C-Class',
     vehiclePlate: 'LD-89-01-EF',
-    serviceType: 'Diagnostic',
+    serviceType: 'INSPECTION',
     description: 'Check engine light diagnostics',
     status: 'scheduled',
     bayNumber: 3,
@@ -159,31 +189,35 @@ export const SAMPLE_APPOINTMENTS: Appointment[] = [
   },
 ];
 
-const SERVICE_ADVISORS = [
-  { id: 1, name: 'Carlos Rodrigues' },
-  { id: 2, name: 'Maria Fernandes' },
-  { id: 3, name: 'João Baptista' },
-  { id: 4, name: 'Ana Lopes' },
-];
-
-const TECHNICIANS = [
-  { id: 1, name: 'Mike Rodriguez' },
-  { id: 2, name: 'Sarah Chen' },
-  { id: 3, name: 'David Nkosi' },
-  { id: 4, name: 'Sofia Pereira' },
-];
+// Removed: SERVICE_ADVISORS and TECHNICIANS now loaded from API via hooks
 
 // Fallback used only when no maintenance packs are configured
 const FALLBACK_SERVICE_TYPES = [
-  'Oil Change', 'Brake Service', 'Tire Service', 'Engine Diagnostic',
-  'Transmission Service', 'Air Conditioning', 'Electrical System',
-  'Suspension', 'General Inspection', 'Other',
+  { value: 'GENERAL_SERVICE', label: 'General Service' },
+  { value: 'REPAIR', label: 'Repair' },
+  { value: 'WARRANTY', label: 'Warranty' },
+  { value: 'BODY_WORK', label: 'Body Work' },
+  { value: 'ELECTRICAL', label: 'Electrical' },
+  { value: 'TYRES', label: 'Tyres' },
+  { value: 'INSPECTION', label: 'Inspection' },
+  { value: 'OTHER', label: 'Other' },
 ];
 
 const TIME_SLOTS = [
   '08:00', '09:00', '10:00', '11:00', '12:00',
   '13:00', '14:00', '15:00', '16:00', '17:00',
 ];
+
+// Status mapping: component internal values → Prisma enum values
+const STATUS_TO_API = {
+  'scheduled': 'PENDING',
+  'confirmed': 'CONFIRMED',
+  'checked-in': 'IN_PROGRESS',
+  'in-progress': 'IN_PROGRESS',
+  'completed': 'COMPLETED',
+  'no-show': 'NO_SHOW',
+  'cancelled': 'CANCELLED',
+} as const;
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -197,6 +231,44 @@ const getTodayMinusOffset = (days: number) => {
 const newItem = (id: number, isLabor: boolean): QuotationItem => ({
   id, description: '', quantity: 1, unitPrice: 0, total: 0, isLabor,
   ...(isLabor ? { estimatedHours: 1 } : { partNumber: '' }),
+});
+
+// Map service type names to Prisma enum values (handles both fallback types and maintenance pack names)
+const mapServiceTypeToEnum = (serviceType: string | undefined): string => {
+  if (!serviceType) return 'GENERAL_SERVICE';
+
+  const validEnums = [
+    'GENERAL_SERVICE', 'REPAIR', 'WARRANTY', 'BODY_WORK',
+    'ELECTRICAL', 'TYRES', 'INSPECTION', 'OTHER'
+  ];
+
+  // If already a valid enum, return as-is
+  if (validEnums.includes(serviceType)) return serviceType;
+
+  // Try to map by keywords or patterns
+  const lower = serviceType.toLowerCase();
+  if (lower.includes('brake') || lower.includes('suspension') || lower.includes('service'))
+    return 'REPAIR';
+  if (lower.includes('electric') || lower.includes('electrical'))
+    return 'ELECTRICAL';
+  if (lower.includes('tire') || lower.includes('tyre'))
+    return 'TYRES';
+  if (lower.includes('diagnos') || lower.includes('inspection'))
+    return 'INSPECTION';
+  if (lower.includes('body') || lower.includes('paint'))
+    return 'BODY_WORK';
+  if (lower.includes('warrant'))
+    return 'WARRANTY';
+
+  // Default to GENERAL_SERVICE
+  return 'GENERAL_SERVICE';
+};
+
+// Normalize appointments for API: convert component status/serviceType to Prisma enum values
+const normalizeAppointmentForAPI = (apt: Appointment): any => ({
+  ...apt,
+  status: STATUS_TO_API[apt.status as keyof typeof STATUS_TO_API] || 'PENDING',
+  serviceType: mapServiceTypeToEnum(apt.serviceType),
 });
 
 // ── Props ──────────────────────────────────────────────────────────────────
@@ -213,6 +285,13 @@ interface AppointmentBookingProps {
   parts?: Part[];
   quotations?: Quotation[];
   onInspectionRequested?: (appointment: Appointment) => void;
+  appointmentError?: {
+    type: 'DOUBLE_BOOKING' | 'VALIDATION' | 'SERVER_ERROR'
+    message: string
+    conflictTime?: string
+    conflictAdvisor?: string
+  } | null;
+  onAppointmentErrorChange?: (error: any) => void;
 }
 
 // ── Component ──────────────────────────────────────────────────────────────
@@ -229,16 +308,50 @@ export default function AppointmentBooking({
   parts = [],
   quotations: externalQuotations = [],
   onInspectionRequested,
+  appointmentError,
+  onAppointmentErrorChange,
 }: AppointmentBookingProps) {
   const { t, language } = useLanguage();
+  const { technicians, loading: techLoading } = useTechnicians();
+  const { advisors, loading: advisorLoading } = useServiceAdvisors();
+
   const [internalAppointments, setInternalAppointments] = useState<Appointment[]>(SAMPLE_APPOINTMENTS);
-  const appointments = externalAppointments ?? internalAppointments;
+
+  // Normalize external appointments when they come from parent (convert database enum to UI strings)
+  const normalizedExternalAppointments = externalAppointments?.map(apt => ({
+    ...apt,
+    status: normalizeStatus(apt.status as string) as Appointment['status'],
+  }));
+
+  const appointments = normalizedExternalAppointments ?? internalAppointments;
+
   const setAppointments = (updater: (prev: Appointment[]) => Appointment[]) => {
     const next = updater(appointments);
     if (!externalAppointments) setInternalAppointments(next);
-    onAppointmentsChange?.(next);
+    // Normalize appointments before sending to parent (convert component status/serviceType to API enums)
+    const normalizedAppointments = next.map(normalizeAppointmentForAPI);
+    onAppointmentsChange?.(normalizedAppointments);
   };
+
+  // Main tab view: calendar, list, today, history
+  const [mainViewTab, setMainViewTab] = useState<'calendar' | 'list' | 'today' | 'history'>('calendar');
+
+  // Calendar view state
+  const [calendarMonth, setCalendarMonth] = useState(new Date());
+  const [calendarSelectedDate, setCalendarSelectedDate] = useState<string | null>(null);
+
+  // List view filters
+  const [listFilterStatus, setListFilterStatus] = useState<string>('all');
+  const [listFilterAdvisor, setListFilterAdvisor] = useState<string>('all');
+  const [listSearchTerm, setListSearchTerm] = useState('');
+  const [listDateFrom, setListDateFrom] = useState('');
+  const [listDateTo, setListDateTo] = useState('');
+
   const [showNewAppointmentDialog, setShowNewAppointmentDialog] = useState(false);
+  const [showAppointmentDetailModal, setShowAppointmentDetailModal] = useState(false);
+  const [selectedAppointmentDetail, setSelectedAppointmentDetail] = useState<Appointment | null>(null);
+  const [showReceptionForm, setShowReceptionForm] = useState(false);
+
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('all');
 
@@ -293,6 +406,15 @@ export default function AppointmentBooking({
   const [checkInFuel, setCheckInFuel] = useState('1/2');
   const [lastMileage, setLastMileage] = useState<number | null>(null);
   const [isExistingVehicle, setIsExistingVehicle] = useState(false);
+
+  // Defect marking modal state (before reception sheet)
+  const [showDefectMarking, setShowDefectMarking] = useState(false);
+  const [defectMarkingApt, setDefectMarkingApt] = useState<Appointment | null>(null);
+  const [defectMarkers, setDefectMarkers] = useState<any[]>([]);
+
+  // Car Reception Sheet modal state
+  const [showReceptionSheet, setShowReceptionSheet] = useState(false);
+  const [receptionApt, setReceptionApt] = useState<Appointment | null>(null);
 
   const [newAppointment, setNewAppointment] = useState<Partial<Appointment>>({
     date: today(), time: '09:00', duration: 2, status: 'scheduled',
@@ -519,8 +641,10 @@ export default function AppointmentBooking({
 
   const handleCheckIn = async (apt: Appointment) => {
     setCheckInApt(apt);
+    setDefectMarkingApt(apt);
     setCheckInMileage('');
     setCheckInFuel('1/2');
+    setDefectMarkers([]);
 
     // Load vehicle data from database
     try {
@@ -539,7 +663,17 @@ export default function AppointmentBooking({
       setIsExistingVehicle(false);
     }
 
-    setShowCheckInDialog(true);
+    // Show defect marking modal first (before reception sheet)
+    setShowDefectMarking(true);
+  };
+
+  const handleDefectMarkingComplete = (markers: any[]) => {
+    // Store defect markers and transition to reception sheet
+    setDefectMarkers(markers);
+    setShowDefectMarking(false);
+    setReceptionApt(defectMarkingApt);
+    // Show reception sheet after brief delay
+    setTimeout(() => setShowReceptionSheet(true), 300);
   };
 
   const completeCheckIn = async () => {
@@ -568,6 +702,59 @@ export default function AppointmentBooking({
     updateAppointmentStatus(checkInApt.id, 'checked-in');
     onInspectionRequested?.(checkInApt);
     setShowCheckInDialog(false);
+  };
+
+  const handleReceptionSheetSave = async (receptionData: CarReceptionSheetData) => {
+    if (!receptionApt) return;
+
+    try {
+      // Save reception data to appointment via API
+      const response = await fetch(`/api/appointments/${receptionApt.id}/reception`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mileageOnArrival: receptionData.mileageOnArrival,
+          fuelLevel: receptionData.fuelLevel,
+          vehicleCondition: receptionData.vehicleCondition,
+          damageNotes: receptionData.damageNotes,
+          receivedByName: receptionData.receivedByName,
+          customerSignature: receptionData.customerSignatureBase64,
+          receptionCompletedAt: new Date().toISOString(),
+        }),
+      });
+
+      if (!response.ok) {
+        console.error('Failed to save reception data:', response.statusText);
+        return;
+      }
+
+      // Update local state
+      setAppointments(prev =>
+        prev.map(apt =>
+          apt.id === receptionApt.id
+            ? {
+                ...apt,
+                mileageOnArrival: receptionData.mileageOnArrival,
+                fuelLevel: receptionData.fuelLevel,
+                vehicleCondition: receptionData.vehicleCondition,
+                damageNotes: receptionData.damageNotes,
+                receivedByName: receptionData.receivedByName,
+              }
+            : apt
+        )
+      );
+
+      // Close reception sheet and proceed with vehicle check-in
+      setShowReceptionSheet(false);
+      setCheckInApt(receptionApt);
+      setCheckInMileage(receptionData.mileageOnArrival.toString());
+      setCheckInFuel(receptionData.fuelLevel);
+
+      // Complete the check-in workflow
+      setTimeout(() => completeCheckIn(), 500);
+    } catch (e) {
+      console.error('Error saving reception data:', e);
+    }
   };
 
   const handleRebook = (apt: Appointment) => {
@@ -961,6 +1148,54 @@ export default function AppointmentBooking({
     </div>
   );
 
+  // ── Helper functions for new views ─────────────────────────────────────────
+
+  const getStatusColor = (status: string) => {
+    const statusMap: Record<string, { bg: string; text: string }> = {
+      'scheduled': { bg: 'bg-yellow-100', text: 'text-yellow-800' },
+      'confirmed': { bg: 'bg-blue-100', text: 'text-blue-800' },
+      'checked-in': { bg: 'bg-orange-100', text: 'text-orange-800' },
+      'in-progress': { bg: 'bg-orange-100', text: 'text-orange-800' },
+      'completed': { bg: 'bg-green-100', text: 'text-green-800' },
+      'cancelled': { bg: 'bg-red-100', text: 'text-red-800' },
+      'no-show': { bg: 'bg-gray-100', text: 'text-gray-800' },
+    };
+    return statusMap[status] || { bg: 'bg-gray-100', text: 'text-gray-800' };
+  };
+
+  const getDaysInMonth = (date: Date) => new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+
+  const getFirstDayOfMonth = (date: Date) => new Date(date.getFullYear(), date.getMonth(), 1).getDay();
+
+  const getAppointmentCountByStatus = () => {
+    const counts = { pending: 0, confirmed: 0, inProgress: 0 };
+    appointments.forEach(apt => {
+      if (apt.status === 'scheduled') counts.pending++;
+      else if (apt.status === 'confirmed') counts.confirmed++;
+      else if (apt.status === 'checked-in' || apt.status === 'in-progress') counts.inProgress++;
+    });
+    return counts;
+  };
+
+  const getAppointmentsForDate = (dateStr: string) => {
+    return appointments.filter(apt => apt.date === dateStr);
+  };
+
+  const getFilteredListAppointments = () => {
+    return appointments.filter(apt => {
+      const statusMatch = listFilterStatus === 'all' || apt.status === listFilterStatus;
+      const advisorMatch = listFilterAdvisor === 'all' || apt.serviceAdvisorName === listFilterAdvisor;
+      const searchMatch = !listSearchTerm ||
+        apt.customerName.toLowerCase().includes(listSearchTerm.toLowerCase()) ||
+        apt.vehiclePlate.toLowerCase().includes(listSearchTerm.toLowerCase());
+      const dateMatch = (!listDateFrom || apt.date >= listDateFrom) &&
+        (!listDateTo || apt.date <= listDateTo);
+      return statusMatch && advisorMatch && searchMatch && dateMatch;
+    });
+  };
+
+  const statusCounts = getAppointmentCountByStatus();
+
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
@@ -979,7 +1214,387 @@ export default function AppointmentBooking({
           </Button>
       </div>
 
+      {/* Main Tabs Navigation */}
+      <div className="flex gap-2 border-b border-slate-200">
+        <button
+          onClick={() => setMainViewTab('calendar')}
+          className={`px-4 py-3 font-medium border-b-2 transition ${
+            mainViewTab === 'calendar'
+              ? 'border-blue-600 text-blue-600'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          📅 Calendar
+        </button>
+        <button
+          onClick={() => setMainViewTab('list')}
+          className={`px-4 py-3 font-medium border-b-2 transition ${
+            mainViewTab === 'list'
+              ? 'border-blue-600 text-blue-600'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          📋 List
+        </button>
+        <button
+          onClick={() => setMainViewTab('today')}
+          className={`px-4 py-3 font-medium border-b-2 transition ${
+            mainViewTab === 'today'
+              ? 'border-blue-600 text-blue-600'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          🕐 Today
+        </button>
+        <button
+          onClick={() => setMainViewTab('history')}
+          className={`px-4 py-3 font-medium border-b-2 transition ${
+            mainViewTab === 'history'
+              ? 'border-blue-600 text-blue-600'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          📜 History
+        </button>
+      </div>
+
+      {/* Calendar View */}
+      {mainViewTab === 'calendar' && (
+        <div className="grid grid-cols-3 gap-6">
+          {/* Calendar Grid */}
+          <div className="col-span-2">
+            <Card>
+              <CardHeader>
+                <div className="flex items-center justify-between">
+                  <CardTitle className="flex items-center gap-2">
+                    <Calendar className="h-5 w-5 text-blue-600" />
+                    {calendarMonth.toLocaleDateString('pt-AO', { month: 'long', year: 'numeric' })}
+                  </CardTitle>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1))}
+                    >
+                      ← Prev
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setCalendarMonth(new Date())}
+                    >
+                      Today
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setCalendarMonth(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1))}
+                    >
+                      Next →
+                    </Button>
+                  </div>
+                </div>
+                <CardDescription className="mt-2">
+                  Pending: {statusCounts.pending} | Confirmed: {statusCounts.confirmed} | In Progress: {statusCounts.inProgress}
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                {/* Day headers */}
+                <div className="grid grid-cols-7 gap-1 mb-2">
+                  {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
+                    <div key={day} className="text-center font-semibold text-sm text-slate-600 py-2">
+                      {day}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Calendar grid */}
+                <div className="grid grid-cols-7 gap-1">
+                  {Array.from({ length: getFirstDayOfMonth(calendarMonth) }, (_, i) => (
+                    <div key={`empty-${i}`} className="aspect-square bg-slate-50 rounded-lg" />
+                  ))}
+                  {Array.from({ length: getDaysInMonth(calendarMonth) }, (_, i) => {
+                    const day = i + 1;
+                    const dateStr = `${calendarMonth.getFullYear()}-${String(calendarMonth.getMonth() + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                    const dayApts = getAppointmentsForDate(dateStr);
+                    const isToday = dateStr === today();
+                    const isSelected = calendarSelectedDate === dateStr;
+
+                    return (
+                      <button
+                        key={day}
+                        onClick={() => setCalendarSelectedDate(dateStr)}
+                        className={`aspect-square p-2 rounded-lg border-2 transition flex flex-col items-start justify-start text-sm font-medium cursor-pointer ${
+                          isSelected
+                            ? 'border-blue-600 bg-blue-50'
+                            : isToday
+                            ? 'border-yellow-300 bg-yellow-50'
+                            : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className={isToday ? 'text-yellow-700 font-bold' : 'text-slate-700'}>{day}</span>
+                        <div className="flex gap-1 mt-1 flex-wrap">
+                          {dayApts.slice(0, 3).map((apt, idx) => (
+                            <span
+                              key={idx}
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                apt.status === 'scheduled'
+                                  ? 'bg-yellow-500'
+                                  : apt.status === 'confirmed'
+                                  ? 'bg-blue-500'
+                                  : apt.status === 'in-progress'
+                                  ? 'bg-orange-500'
+                                  : 'bg-green-500'
+                              }`}
+                            />
+                          ))}
+                          {dayApts.length > 3 && (
+                            <span className="text-xs text-slate-500">+{dayApts.length - 3}</span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Side Panel */}
+          <div>
+            {calendarSelectedDate ? (
+              <Card className="sticky top-0">
+                <CardHeader>
+                  <div className="flex items-center justify-between">
+                    <CardTitle className="text-lg">
+                      {new Date(calendarSelectedDate + 'T12:00:00').toLocaleDateString('pt-AO', { weekday: 'short', day: 'numeric', month: 'short' })}
+                    </CardTitle>
+                    <button
+                      onClick={() => setCalendarSelectedDate(null)}
+                      className="text-slate-400 hover:text-slate-600"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-3 max-h-[600px] overflow-y-auto">
+                  {getAppointmentsForDate(calendarSelectedDate).length === 0 ? (
+                    <div className="text-center py-6 text-slate-400">
+                      <Calendar className="h-8 w-8 mx-auto mb-2 opacity-30" />
+                      <p className="text-sm">No appointments</p>
+                    </div>
+                  ) : (
+                    getAppointmentsForDate(calendarSelectedDate).map(apt => (
+                      <button
+                        key={apt.id}
+                        onClick={() => {
+                          setSelectedAppointmentDetail(apt);
+                          setShowAppointmentDetailModal(true);
+                        }}
+                        className="w-full text-left p-3 bg-slate-50 hover:bg-slate-100 rounded-lg border border-slate-200 transition cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="font-mono text-xs font-semibold text-blue-600">{apt.appointmentNumber}</span>
+                          <span className={`text-xs px-2 py-0.5 rounded-full ${getStatusColor(apt.status).bg} ${getStatusColor(apt.status).text}`}>
+                            {apt.status}
+                          </span>
+                        </div>
+                        <p className="text-sm font-semibold text-slate-900">{apt.time} • {apt.customerName}</p>
+                        <p className="text-xs text-slate-600 mt-1">{apt.vehiclePlate}</p>
+                        <p className="text-xs text-slate-600">{apt.serviceType}</p>
+                      </button>
+                    ))
+                  )}
+                  <Button
+                    onClick={() => {
+                      resetPicker();
+                      setNewAppointment(prev => ({ ...prev, date: calendarSelectedDate }));
+                      setShowNewAppointmentDialog(true);
+                    }}
+                    className="w-full mt-4"
+                    size="sm"
+                  >
+                    <Plus className="h-4 w-4 mr-2" />
+                    New Appointment
+                  </Button>
+                </CardContent>
+              </Card>
+            ) : (
+              <Card className="bg-slate-50">
+                <CardContent className="p-6 text-center text-slate-400">
+                  <Calendar className="h-12 w-12 mx-auto mb-3 opacity-20" />
+                  <p>Select a date to view appointments</p>
+                </CardContent>
+              </Card>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* List View */}
+      {mainViewTab === 'list' && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Table2 className="h-5 w-5 text-blue-600" />
+              Appointments List
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {/* Filters */}
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-3 p-4 bg-slate-50 rounded-lg">
+              <div>
+                <label className="text-xs font-medium text-slate-600 block mb-1">Search</label>
+                <input
+                  type="text"
+                  placeholder="Customer or plate..."
+                  value={listSearchTerm}
+                  onChange={e => setListSearchTerm(e.target.value)}
+                  className="w-full text-sm px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-slate-600 block mb-1">Status</label>
+                <select
+                  value={listFilterStatus}
+                  onChange={e => setListFilterStatus(e.target.value)}
+                  className="w-full text-sm px-3 py-2 border border-slate-300 rounded-lg"
+                >
+                  <option value="all">All</option>
+                  <option value="scheduled">Scheduled</option>
+                  <option value="confirmed">Confirmed</option>
+                  <option value="in-progress">In Progress</option>
+                  <option value="completed">Completed</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-slate-600 block mb-1">Advisor</label>
+                <select
+                  value={listFilterAdvisor}
+                  onChange={e => setListFilterAdvisor(e.target.value)}
+                  className="w-full text-sm px-3 py-2 border border-slate-300 rounded-lg"
+                >
+                  <option value="all">All</option>
+                  {advisors.map(adv => (
+                    <option key={adv.id} value={adv.name}>{adv.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-slate-600 block mb-1">From</label>
+                <input
+                  type="date"
+                  value={listDateFrom}
+                  onChange={e => setListDateFrom(e.target.value)}
+                  className="w-full text-sm px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-slate-600 block mb-1">To</label>
+                <input
+                  type="date"
+                  value={listDateTo}
+                  onChange={e => setListDateTo(e.target.value)}
+                  className="w-full text-sm px-3 py-2 border border-slate-300 rounded-lg"
+                />
+              </div>
+            </div>
+
+            {/* Table */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 border-b border-slate-200">
+                  <tr>
+                    <th className="text-left px-4 py-3 font-semibold text-slate-700">Ref</th>
+                    <th className="text-left px-4 py-3 font-semibold text-slate-700">Date & Time</th>
+                    <th className="text-left px-4 py-3 font-semibold text-slate-700">Customer</th>
+                    <th className="text-left px-4 py-3 font-semibold text-slate-700">Vehicle</th>
+                    <th className="text-left px-4 py-3 font-semibold text-slate-700">Service</th>
+                    <th className="text-left px-4 py-3 font-semibold text-slate-700">Advisor</th>
+                    <th className="text-left px-4 py-3 font-semibold text-slate-700">Technician</th>
+                    <th className="text-left px-4 py-3 font-semibold text-slate-700">Status</th>
+                    <th className="text-right px-4 py-3 font-semibold text-slate-700">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {getFilteredListAppointments().length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="text-center py-8 text-slate-400">
+                        No appointments found
+                      </td>
+                    </tr>
+                  ) : (
+                    getFilteredListAppointments().map(apt => (
+                      <tr key={apt.id} className="hover:bg-slate-50 transition">
+                        <td className="px-4 py-3 font-mono font-semibold text-blue-600">{apt.appointmentNumber}</td>
+                        <td className="px-4 py-3 text-slate-700">{new Date(apt.date + 'T12:00:00').toLocaleDateString('pt-AO')} {apt.time}</td>
+                        <td className="px-4 py-3 text-slate-700">{apt.customerName}</td>
+                        <td className="px-4 py-3 text-slate-700 font-mono text-sm">{apt.vehiclePlate}</td>
+                        <td className="px-4 py-3 text-slate-700">{apt.serviceType}</td>
+                        <td className="px-4 py-3 text-slate-700">{apt.serviceAdvisorName || '-'}</td>
+                        <td className="px-4 py-3 text-slate-700">{apt.assignedTechnicianName || '-'}</td>
+                        <td className="px-4 py-3">
+                          <span className={`px-2 py-1 text-xs rounded-full ${getStatusColor(apt.status).bg} ${getStatusColor(apt.status).text}`}>
+                            {apt.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-right space-x-2">
+                          {(apt.status === 'scheduled' || apt.status === 'confirmed') && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="text-xs"
+                                onClick={() => handleConfirm(apt)}
+                              >
+                                Confirm
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="text-xs text-red-600"
+                                onClick={() => handleNoShow(apt.id)}
+                              >
+                                Cancel
+                              </Button>
+                            </>
+                          )}
+                          {apt.status === 'confirmed' && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="text-xs"
+                              onClick={() => handleCheckIn(apt)}
+                            >
+                              Check In
+                            </Button>
+                          )}
+                          {(apt.status === 'in-progress' || apt.status === 'completed') && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="text-xs"
+                              onClick={() => {
+                                setSelectedAppointmentDetail(apt);
+                                setShowAppointmentDetailModal(true);
+                              }}
+                            >
+                              View
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Today's Appointments & Workshop Diary */}
+      {mainViewTab === 'today' && (
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
@@ -1021,11 +1636,17 @@ export default function AppointmentBooking({
                 {/* Technician columns header */}
                 <div className="flex gap-0 border-b border-slate-300">
                   <div className="w-24 pb-2 font-semibold text-sm text-slate-700 border-r border-slate-300">Time</div>
-                  {TECHNICIANS.map(tech => (
-                    <div key={tech.id} className="w-40 pb-2 font-semibold text-sm text-slate-700 border-r border-slate-300 px-2 text-center">
-                      {tech.name}
-                    </div>
-                  ))}
+                  {techLoading ? (
+                    <div className="w-40 pb-2 text-sm text-slate-500 px-2">Loading technicians...</div>
+                  ) : technicians.length === 0 ? (
+                    <div className="w-40 pb-2 text-sm text-red-500 px-2">No technicians available</div>
+                  ) : (
+                    technicians.map(tech => (
+                      <div key={tech.id} className="w-40 pb-2 font-semibold text-sm text-slate-700 border-r border-slate-300 px-2 text-center">
+                        {tech.name}
+                      </div>
+                    ))
+                  )}
                   <div className="w-40 pb-2 font-semibold text-sm text-slate-700 px-2 text-center">Unassigned</div>
                 </div>
                 {/* Time slots */}
@@ -1035,13 +1656,16 @@ export default function AppointmentBooking({
                   return (
                     <div key={hour} className="flex gap-0 border-b border-slate-200 hover:bg-blue-50">
                       <div className="w-24 py-8 text-xs text-slate-600 border-r border-slate-300 px-2 font-mono">{slotStart}</div>
-                      {TECHNICIANS.map(tech => {
-                        const techApts = appointments.filter(apt =>
-                          apt.assignedTechnicianName === tech.name &&
-                          apt.date === diaryWeekStart &&
-                          parseInt(apt.time.split(':')[0]) <= hour &&
-                          parseInt(apt.time.split(':')[0]) + apt.duration > hour
-                        );
+                      {techLoading ? (
+                        <div className="w-40 py-8 text-xs text-slate-500 px-2">Loading...</div>
+                      ) : (
+                        technicians.map(tech => {
+                          const techApts = appointments.filter(apt =>
+                            apt.assignedTechnicianName === tech.name &&
+                            apt.date === diaryWeekStart &&
+                            parseInt(apt.time.split(':')[0]) <= hour &&
+                            parseInt(apt.time.split(':')[0]) + apt.duration > hour
+                          );
                         return (
                           <div
                             key={tech.id}
@@ -1059,7 +1683,8 @@ export default function AppointmentBooking({
                             ))}
                           </div>
                         );
-                      })}
+                        })
+                      )}
                       <div className="w-40 py-2 px-2 relative" style={{ height: '32px' }}>
                         {appointments
                           .filter(apt =>
@@ -1216,6 +1841,196 @@ export default function AppointmentBooking({
           )}
         </CardContent>
       </Card>
+      )}
+
+      {/* Appointment History */}
+      {mainViewTab === 'history' && (
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <LayoutList className="h-5 w-5 text-blue-600" />
+            Appointment History
+          </CardTitle>
+          <CardDescription>
+            Historical appointments and records
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {/* Existing history section placeholder - will be filled from existing code */}
+          <div className="text-sm text-slate-600 p-8 text-center">
+            History view - rendering in progress...
+          </div>
+        </CardContent>
+      </Card>
+      )}
+
+      {/* ── Appointment Detail Modal ──────────────────────────────────────────── */}
+      <Dialog open={showAppointmentDetailModal} onOpenChange={setShowAppointmentDetailModal}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Calendar className="h-5 w-5 text-blue-600" />
+              Appointment — {selectedAppointmentDetail?.appointmentNumber}
+            </DialogTitle>
+          </DialogHeader>
+
+          {selectedAppointmentDetail && (
+            <div className="space-y-5">
+              {/* Status and metadata */}
+              <div className="grid grid-cols-2 gap-4 p-4 bg-slate-50 rounded-lg text-sm">
+                <div>
+                  <p className="text-slate-500 text-xs mb-1">Status</p>
+                  <span className={`inline-block px-2 py-1 text-xs rounded-full ${getStatusColor(selectedAppointmentDetail.status).bg} ${getStatusColor(selectedAppointmentDetail.status).text}`}>
+                    {selectedAppointmentDetail.status}
+                  </span>
+                </div>
+                <div>
+                  <p className="text-slate-500 text-xs mb-1">Date & Time</p>
+                  <p className="font-semibold">{new Date(selectedAppointmentDetail.date + 'T12:00:00').toLocaleDateString('pt-AO')} at {selectedAppointmentDetail.time}</p>
+                </div>
+              </div>
+
+              {/* Customer & Vehicle */}
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <p className="text-slate-500 text-xs mb-1">Customer</p>
+                  <p className="font-semibold text-slate-900">{selectedAppointmentDetail.customerName}</p>
+                  <p className="text-sm text-slate-600">{selectedAppointmentDetail.customerPhone}</p>
+                  {selectedAppointmentDetail.customerEmail && <p className="text-sm text-slate-600">{selectedAppointmentDetail.customerEmail}</p>}
+                </div>
+                <div>
+                  <p className="text-slate-500 text-xs mb-1">Vehicle</p>
+                  <p className="font-semibold text-slate-900">{selectedAppointmentDetail.vehicleMake} {selectedAppointmentDetail.vehicleModel}</p>
+                  <p className="text-sm text-slate-600 font-mono">{selectedAppointmentDetail.vehiclePlate}</p>
+                </div>
+              </div>
+
+              {/* Service details */}
+              <div>
+                <p className="text-slate-500 text-xs mb-1">Service Type</p>
+                <p className="font-semibold text-slate-900">{selectedAppointmentDetail.serviceType}</p>
+              </div>
+
+              {/* Description */}
+              {selectedAppointmentDetail.description && (
+                <div>
+                  <p className="text-slate-500 text-xs mb-1">Reported Issue</p>
+                  <p className="text-slate-700 bg-slate-50 p-3 rounded-lg text-sm">{selectedAppointmentDetail.description}</p>
+                </div>
+              )}
+
+              {/* Notes */}
+              {selectedAppointmentDetail.notes && (
+                <div>
+                  <p className="text-slate-500 text-xs mb-1">Notes</p>
+                  <p className="text-slate-700 bg-slate-50 p-3 rounded-lg text-sm">{selectedAppointmentDetail.notes}</p>
+                </div>
+              )}
+
+              {/* Assignment details */}
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <p className="text-slate-500 text-xs mb-1">Assigned Technician</p>
+                  <p className="text-slate-900 font-semibold">{selectedAppointmentDetail.assignedTechnicianName || 'Not assigned'}</p>
+                </div>
+                <div>
+                  <p className="text-slate-500 text-xs mb-1">Service Advisor</p>
+                  <p className="text-slate-900 font-semibold">{selectedAppointmentDetail.serviceAdvisorName || 'Not assigned'}</p>
+                </div>
+              </div>
+
+              {/* Actions */}
+              <div className="flex gap-2 pt-4 border-t justify-between">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    generateAppointmentSlipPDF({
+                      appointmentNumber: selectedAppointmentDetail.appointmentNumber,
+                      date: selectedAppointmentDetail.date,
+                      time: selectedAppointmentDetail.time,
+                      customerName: selectedAppointmentDetail.customerName,
+                      customerPhone: selectedAppointmentDetail.customerPhone,
+                      vehicleMake: selectedAppointmentDetail.vehicleMake,
+                      vehicleModel: selectedAppointmentDetail.vehicleModel,
+                      vehiclePlate: selectedAppointmentDetail.vehiclePlate,
+                      serviceAdvisorName: selectedAppointmentDetail.serviceAdvisorName,
+                      assignedTechnicianName: selectedAppointmentDetail.assignedTechnicianName,
+                      serviceType: selectedAppointmentDetail.serviceType,
+                      description: selectedAppointmentDetail.description,
+                      notes: selectedAppointmentDetail.notes,
+                    });
+                  }}
+                  className="text-green-600 border-green-200"
+                >
+                  <Download className="h-4 w-4 mr-2" />
+                  Print Slip
+                </Button>
+                <Button
+                  onClick={() => setShowReceptionForm(true)}
+                  className="bg-teal-600 hover:bg-teal-700 text-white"
+                >
+                  <Car className="h-4 w-4 mr-2" />
+                  Vehicle Reception
+                </Button>
+                <div className="flex gap-2">
+                  <Button variant="outline" onClick={() => setShowAppointmentDetailModal(false)}>
+                    Close
+                  </Button>
+                  {selectedAppointmentDetail.status === 'in-progress' && !selectedAppointmentDetail.jobCardId && (
+                    <Button
+                      onClick={() => {
+                        setActiveJobApt(selectedAppointmentDetail);
+                        setShowJobCardDialog(true);
+                        setShowAppointmentDetailModal(false);
+                      }}
+                    >
+                      <Plus className="h-4 w-4 mr-2" />
+                      Create Job Card
+                    </Button>
+                  )}
+                  {selectedAppointmentDetail.jobCardId && (
+                    <Button
+                      onClick={() => {
+                        const jobCard = jobCards[selectedAppointmentDetail!.id];
+                        if (jobCard) {
+                          setEditingJob(jobCard);
+                          setActiveJobApt(selectedAppointmentDetail);
+                          setShowJobCardDialog(true);
+                          setShowAppointmentDetailModal(false);
+                        }
+                      }}
+                    >
+                      <Wrench className="h-4 w-4 mr-2" />
+                      View Job Card
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Vehicle Reception Form Dialog ──────────────────────────────────── */}
+      {showReceptionForm && selectedAppointmentDetail && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg max-w-6xl max-h-[90vh] overflow-y-auto w-full">
+            <VehicleReceptionForm
+              appointment={selectedAppointmentDetail}
+              currentUserName={selectedAppointmentDetail.serviceAdvisorName || 'Reception'}
+              onClose={() => {
+                setShowReceptionForm(false);
+                setShowAppointmentDetailModal(false);
+              }}
+              onSave={(data) => {
+                console.log('Reception form saved:', data);
+                setShowReceptionForm(false);
+                setShowAppointmentDetailModal(false);
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* ── Job Card Dialog ─────────────────────────────────────────────────── */}
       <Dialog open={showJobCardDialog} onOpenChange={setShowJobCardDialog}>
@@ -1499,13 +2314,19 @@ export default function AppointmentBooking({
                 <label className="block text-sm font-medium text-slate-700 mb-2">Date *</label>
                 <input type="date" value={newAppointment.date}
                   min={today()}
-                  onChange={e => setNewAppointment(p => ({ ...p, date: e.target.value }))}
+                  onChange={e => {
+                    setNewAppointment(p => ({ ...p, date: e.target.value }));
+                    onAppointmentErrorChange?.(null);
+                  }}
                   className="w-full rounded-lg border border-slate-300 px-4 py-2 text-sm" />
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-2">Time *</label>
                 <select value={newAppointment.time}
-                  onChange={e => setNewAppointment(p => ({ ...p, time: e.target.value }))}
+                  onChange={e => {
+                    setNewAppointment(p => ({ ...p, time: e.target.value }));
+                    onAppointmentErrorChange?.(null);
+                  }}
                   className="w-full rounded-lg border border-slate-300 px-4 py-2 text-sm">
                   {TIME_SLOTS.map(s => <option key={s} value={s}>{s}</option>)}
                 </select>
@@ -1714,7 +2535,7 @@ export default function AppointmentBooking({
                               </optgroup>
                             ))
                           ) : (
-                            FALLBACK_SERVICE_TYPES.map(s => <option key={s} value={s}>{s}</option>)
+                            FALLBACK_SERVICE_TYPES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)
                           )}
                         </select>
                       </>
@@ -1752,13 +2573,17 @@ export default function AppointmentBooking({
                   <select
                     value={newAppointment.serviceAdvisorName || ''}
                     onChange={e => {
-                      const adv = SERVICE_ADVISORS.find(a => a.name === e.target.value);
+                      const adv = advisors.find(a => a.name === e.target.value);
                       setNewAppointment(p => ({ ...p, serviceAdvisorName: e.target.value, serviceAdvisorId: adv?.id }));
                     }}
+                    disabled={advisorLoading}
                     className="w-full rounded-lg border border-slate-300 px-4 py-2 text-sm"
                   >
-                    <option value="">Select service advisor…</option>
-                    {SERVICE_ADVISORS.map(a => <option key={a.id} value={a.name}>{a.name}</option>)}
+                    <option value="">{advisorLoading ? 'Loading advisors…' : 'Select service advisor…'}</option>
+                    {advisors.length === 0 && !advisorLoading && (
+                      <option disabled>No advisors available</option>
+                    )}
+                    {advisors.map(a => <option key={a.id} value={a.name}>{a.name}</option>)}
                   </select>
                 </div>
                 <div>
@@ -2029,6 +2854,48 @@ export default function AppointmentBooking({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Defect Marking Modal (Pre-Reception Sheet) */}
+      {showDefectMarking && defectMarkingApt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 overflow-y-auto">
+          <div className="bg-white rounded-lg shadow-lg w-full max-w-5xl my-8 mx-4 p-6">
+            <div className="flex items-center justify-between mb-6">
+              <div>
+                <h2 className="text-2xl font-bold">Vehicle Defect Marking</h2>
+                <p className="text-sm text-slate-600 mt-1">
+                  {defectMarkingApt.appointmentNumber} — {defectMarkingApt.vehicleMake} {defectMarkingApt.vehicleModel} ({defectMarkingApt.vehiclePlate})
+                </p>
+              </div>
+              <button
+                onClick={() => setShowDefectMarking(false)}
+                className="rounded-lg p-2 hover:bg-gray-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <VehicleDefectMarking
+              appointment={defectMarkingApt}
+              onComplete={handleDefectMarkingComplete}
+              onCancel={() => setShowDefectMarking(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Car Reception Sheet Modal */}
+      {showReceptionSheet && receptionApt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 overflow-y-auto">
+          <div className="bg-white rounded-lg shadow-lg w-full max-w-2xl my-8 mx-4">
+            <CarReceptionSheet
+              appointment={receptionApt}
+              currentUserName="Current User"
+              onClose={() => setShowReceptionSheet(false)}
+              onSave={handleReceptionSheetSave}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

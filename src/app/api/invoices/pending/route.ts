@@ -8,19 +8,41 @@ export async function GET() {
   try {
     const prisma = createPrisma();
 
-    // Get all jobs that are ready to invoice:
-    // - Either cardStatus is COMPLETED OR status is 'completed'
-    // - AND have not been invoiced yet (invoiceId is null)
+    // Get all jobs that are ready for invoicing:
+    // - cardStatus is COMPLETED (waiting to be invoiced) OR INVOICED (invoice created but not paid)
+    // - Include both invoiced jobs and completed jobs that haven't been invoiced yet
+    console.log('Fetching jobs ready for invoicing...');
     const jobs = await prisma.job.findMany({
       where: {
-        invoiceId: null,
         OR: [
-          { cardStatus: 'COMPLETED' },
-          { status: 'completed' }
+          // Jobs completed but not yet invoiced
+          {
+            cardStatus: 'COMPLETED',
+            invoiceId: null
+          },
+          // Jobs that have been invoiced but invoice hasn't been created/sent yet
+          // OR jobs with pending/unpaid invoices
+          {
+            cardStatus: 'INVOICED',
+            invoiceId: { not: null }
+          }
         ]
+      },
+      include: {
+        invoice: {
+          select: {
+            id: true,
+            invoiceNumber: true,
+            status: true,
+            issuedAt: true,
+            dueDate: true
+          }
+        }
       },
       orderBy: { startDate: 'desc' }
     });
+
+    console.log(`Found ${jobs.length} jobs ready for invoicing`);
 
     // Check if ANY jobs exist in database
     const jobCount = await prisma.job.count();
@@ -67,6 +89,15 @@ export async function GET() {
       return {
         id: String(job.id),
         jobNumber: job.jobNumber,
+        cardStatus: job.cardStatus,
+        invoiceId: job.invoiceId,
+        invoice: job.invoice ? {
+          id: job.invoice.id,
+          invoiceNumber: job.invoice.invoiceNumber,
+          status: job.invoice.status,
+          issuedAt: job.invoice.issuedAt,
+          dueDate: job.invoice.dueDate
+        } : null,
         customer: {
           id: String(job.customerId),
           name: job.customerName,

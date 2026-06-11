@@ -57,8 +57,17 @@ export interface Job {
   estimatedCompletionDate: string;
   actualCompletionDate?: string;
   status: 'pending' | 'in-progress' | 'completed' | 'invoiced';
+  cardStatus?: 'CHECKED_IN' | 'WAITING_DIAGNOSIS' | 'DIAGNOSIS_COMPLETE' | 'WAITING_APPROVAL' | 'APPROVED' | 'ON_BAY' | 'QUALITY_CHECK' | 'WASHING' | 'COMPLETED' | 'INVOICED' | 'PAID';
   paymentStatus?: 'unpaid' | 'paid' | 'partial';
   invoiceNumber?: string;
+  invoiceId?: number | null;
+  invoice?: {
+    id: number;
+    invoiceNumber: string;
+    status: string;
+    issuedAt?: Date;
+    dueDate?: Date | null;
+  } | null;
   assignedTechnicianId?: number;
   assignedTechnicianName?: string;
   items: QuotationItem[];
@@ -369,7 +378,12 @@ export const exportQuotationToPDF = (quotation: Quotation, language?: string) =>
   doc.setFont('helvetica', 'normal');
   doc.text(L.thanks, 105, 280, { align: 'center' });
 
-  doc.save(`quotation-${quotation.quotationNumber}.pdf`);
+  // Open PDF in new browser tab instead of downloading
+  const pdfBlob = doc.output('blob');
+  const url = URL.createObjectURL(pdfBlob);
+  window.open(url, '_blank');
+  // Release memory after tab opens
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
 /**
@@ -479,7 +493,12 @@ export const exportInvoiceToPDF = (invoice: Invoice, job?: Job, language?: strin
   doc.setFont('helvetica', 'normal');
   doc.text(L.thanks, 105, 280, { align: 'center' });
 
-  doc.save(`invoice-${invoice.invoiceNumber}.pdf`);
+  // Open PDF in new browser tab instead of downloading
+  const pdfBlob = doc.output('blob');
+  const url = URL.createObjectURL(pdfBlob);
+  window.open(url, '_blank');
+  // Release memory after tab opens
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
 /**
@@ -537,7 +556,12 @@ export const exportCustomerStatementToPDF = (
   doc.text(`Total Paid: ${fmt(totals.totalPaid)}`, 140, finalY + 17);
   doc.text(`Outstanding: ${fmt(totals.totalOutstanding)}`, 140, finalY + 24);
 
-  doc.save(`statement-${customerName.replace(/\s+/g, '-')}.pdf`);
+  // Open PDF in new browser tab instead of downloading
+  const pdfBlob = doc.output('blob');
+  const url = URL.createObjectURL(pdfBlob);
+  window.open(url, '_blank');
+  // Release memory after tab opens
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
 /**
@@ -589,6 +613,9 @@ export const SAMPLE_JOBS: Job[] = [
     estimatedCompletionDate: '2024-11-26',
     actualCompletionDate: '2024-11-26',
     status: 'completed',
+    cardStatus: 'COMPLETED',
+    invoiceId: null,
+    invoice: null,
     assignedTechnicianId: 1,
     assignedTechnicianName: 'Mike Rodriguez',
     items: [

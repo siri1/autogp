@@ -1,0 +1,20 @@
+
+> nextjs-shadcn@0.1.0 dev
+> next dev -H 0.0.0.0 --turbopack
+
+⚠ Port 3000 is in use by process 29260, using available port 3001 instead.
+▲ Next.js 16.2.4 (Turbopack)
+- Local:         http://localhost:3001
+- Network:       http://0.0.0.0:3001
+- Environments: .env.local, .env
+✓ Ready in 1096ms
+⚠ `images.domains` is deprecated in favor of `images.remotePatterns`. Please update next.config.js to protect your application from malicious users.
+⨯ Another next dev server is already running.
+
+- Local:        http://localhost:3000
+- PID:          29260
+- Dir:          C:\AutoGP
+- Log:          .next\dev\logs\next-development.log
+
+Run taskkill /PID 29260 /F to stop it.
+[?25h

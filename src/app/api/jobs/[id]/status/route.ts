@@ -6,6 +6,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   try {
     const { id } = await params;
+    console.log('Job status update - ID from params:', id);
     const {
       status,
       jobNumber,
@@ -23,6 +24,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     } = await req.json();
 
     const prisma = createPrisma();
+
+    console.log('Job status update request:', {
+      status,
+      jobNumber,
+      customerName,
+      vehiclePlate,
+      itemsCount: items.length,
+      total,
+    });
 
     if (status !== 'completed') {
       await prisma.$disconnect();
@@ -70,6 +80,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       }
 
       // 2. Upsert the Job by jobNumber
+      const now = new Date();
+      const today = now.toISOString().split('T')[0];
+
       const job = await tx.job.upsert({
         where: { jobNumber },
         create: {
@@ -81,14 +94,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           vehiclePlate: vehiclePlate || '',
           status: 'completed',
           cardStatus: 'COMPLETED',
-          actualCompletionDate: new Date().toISOString().split('T')[0],
+          actualCompletionDate: today,
+          closedAt: now,
           items,
           subtotal,
           vatAmount,
           total,
           serviceAdvisorName: technicianName,
-          startDate: new Date().toISOString().split('T')[0],
-          estimatedCompletionDate: new Date().toISOString().split('T')[0],
+          startDate: today,
+          estimatedCompletionDate: today,
         },
         update: {
           customerId: customerId || undefined,
@@ -98,7 +112,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           vehiclePlate: vehiclePlate || undefined,
           status: 'completed',
           cardStatus: 'COMPLETED',
-          actualCompletionDate: new Date().toISOString().split('T')[0],
+          actualCompletionDate: today,
+          closedAt: now,
           items,
           subtotal,
           vatAmount,
@@ -162,10 +177,21 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
         },
       });
 
+      console.log('Job completed successfully:', {
+        jobId: job.id,
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+      });
+
       return { job, invoice, isNew: !existingInvoice };
     });
 
     await prisma.$disconnect();
+
+    console.log('Returning response:', {
+      invoiceNumber: result.invoice.invoiceNumber,
+      customerName: result.invoice.customerName,
+    });
 
     return NextResponse.json({
       ok: true,

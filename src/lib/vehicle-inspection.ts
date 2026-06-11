@@ -36,6 +36,7 @@ export interface VehicleInspection {
   customerSignature?: string;       // base64 data URL
   status: 'draft' | 'completed' | 'signed';
   createdDate: string;
+  walkaroundPdfUrl?: string;        // base64 data URL of generated PDF
 }
 
 export const DAMAGE_TYPES: { value: DamageType; label: string; icon: string }[] = [

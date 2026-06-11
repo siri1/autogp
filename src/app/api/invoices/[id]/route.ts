@@ -38,6 +38,41 @@ export async function GET(
   }
 }
 
+export async function PATCH(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  if (!process.env.DATABASE_URL) return NextResponse.json({ ok: true });
+
+  try {
+    const { id } = await params;
+    const body = await req.json();
+    const prisma = createPrisma();
+
+    const invoice = await prisma.invoice.update({
+      where: { id: parseInt(id) },
+      data: {
+        status: body.status || undefined,
+        paymentMethod: body.paymentMethod || undefined,
+        paymentDate: body.paymentDate ? new Date(body.paymentDate) : undefined,
+        paymentNotes: body.paymentNotes || undefined,
+      },
+      include: {
+        customer: true,
+        job: true,
+        payments: true,
+      }
+    });
+
+    await prisma.$disconnect();
+    return NextResponse.json(invoice);
+  } catch (e) {
+    const errorMsg = e instanceof Error ? e.message : String(e);
+    console.error('Invoice PATCH error:', errorMsg);
+    return NextResponse.json({ error: errorMsg }, { status: 500 });
+  }
+}
+
 export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
