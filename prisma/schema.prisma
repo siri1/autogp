@@ -7,6 +7,15 @@ datasource db {
   provider = "postgresql"
 }
 
+enum UserRole {
+  ADMIN
+  SERVICE_ADVISOR
+  TECHNICIAN
+  RECEPTIONIST
+  CASHIER
+  PARTS_CONTROLLER
+}
+
 enum JobCardStatus {
   CHECKED_IN
   AWAITING_PRE_INSPECTION
@@ -23,6 +32,7 @@ enum JobCardStatus {
 
 enum InvoiceStatus {
   PENDING_PAYMENT
+  PARTIAL_PAYMENT
   PAID
   POSTED_TO_ACCOUNT
   CANCELLED
@@ -39,56 +49,150 @@ enum AgedDebtStatus {
   SETTLED
 }
 
+model User {
+  id                         Int           @id @default(autoincrement())
+  name                       String
+  email                      String        @unique
+  password                   String        // hashed password
+  role                       UserRole      @default(TECHNICIAN)
+  isActive                   Boolean       @default(true)
+  employeeNumber             String?       @unique
+  phone                      String?
+  avatar                     String?
+  createdAt                  DateTime      @default(now())
+  updatedAt                  DateTime      @updatedAt
+
+  // Appointment relationships
+  technicianAppointments     Appointment[] @relation("AppointmentTechnician")
+  advisorAppointments        Appointment[] @relation("AppointmentAdvisor")
+}
+
 model Customer {
-  id               Int         @id @default(autoincrement())
+  id               Int           @id @default(autoincrement())
   name             String
-  email            String      @unique
-  status           String      @default("Active")
-  revenue          Float       @default(0)
-  orders           Int         @default(0)
-  customerType     CustomerType @default(CASH)
-  creditLimit      Decimal     @default(0)
-  currentBalance   Decimal     @default(0)
-  paymentTermsDays Int         @default(30)
-  createdAt        DateTime    @default(now())
-  updatedAt        DateTime    @updatedAt
+  email            String        @unique
+  status           String        @default("Active")
+  revenue          Float         @default(0)
+  orders           Int           @default(0)
+  customerType     CustomerType  @default(CASH)
+  creditLimit      Decimal       @default(0)
+  currentBalance   Decimal       @default(0)
+  paymentTermsDays Int           @default(30)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
   invoices         Invoice[]
   agedDebts        AgedDebt[]
+  appointments     Appointment[]
 }
 
 model Appointment {
-  id                     Int     @id @default(autoincrement())
-  appointmentNumber      String  @unique
-  date                   String
-  time                   String
-  duration               Float
+  id                     Int                @id @default(autoincrement())
+  appointmentNumber      String             @unique
+
+  // Schedule
+  date                   DateTime
+  time                   String             // HH:MM format
+  duration               Int                @default(60) // minutes
+
+  // Customer & Vehicle References
   customerId             Int
-  customerName           String
+  customer               Customer           @relation(fields: [customerId], references: [id])
+  customerName           String             // Denormalized for display
   customerPhone          String
   customerEmail          String?
-  vehicleMake            String
-  vehicleModel           String
+  vehicleId              Int?
+  vehicle                Vehicle?           @relation(fields: [vehicleId], references: [id])
+  vehicleMake            String             // Denormalized for display
+  vehicleModel           String             // Denormalized for display
   vehiclePlate           String
-  serviceType            String
-  description            String
+
+  // Status & Workflow
+  status                 AppointmentStatus  @default(PENDING)
+  serviceType            ServiceType        @default(GENERAL_SERVICE)
+
+  // Staff Assignment
   assignedTechnicianId   Int?
-  assignedTechnicianName String?
+  assignedTechnician     User?              @relation("AppointmentTechnician", fields: [assignedTechnicianId], references: [id])
+  assignedTechnicianName String?            // Denormalized for display
   serviceAdvisorId       Int?
-  serviceAdvisorName     String?
-  status                 String  @default("scheduled")
+  serviceAdvisor         User?              @relation("AppointmentAdvisor", fields: [serviceAdvisorId], references: [id])
+  serviceAdvisorName     String?            // Denormalized for display
   bayNumber              Int?
+
+  // Linked Records
+  jobCardId              Int?               @unique
+  jobCard                Job?               @relation(fields: [jobCardId], references: [id])
+  quotationId            Int?               @unique
+  quotation              Quotation?         @relation(fields: [quotationId], references: [id])
+  walkAroundInspectionId Int?               @unique
+  walkAroundInspection   VehicleInspection? @relation(fields: [walkAroundInspectionId], references: [id])
+
+  // Details
+  description            String
   estimatedCost          Float?
   notes                  String?
-  createdDate            String
-  confirmedDate          String?
-  jobCardId              Int?
-  quotationId            Int?
-  walkAroundInspectionId Int?
+
+  // Car Reception Sheet (captured on vehicle arrival)
+  mileageOnArrival       Int?               // Odometer reading in km
+  fuelLevel              String?            // e.g., "1/4", "1/2", "3/4", "Full", or percentage
+  vehicleCondition       String?            @db.Text // Overall condition notes: paint, dents, interior condition
+  damageNotes            String?            @db.Text // Pre-existing damage observations
+  receivedByUserId       Int?               // Receptionist/staff who received the vehicle
+  receivedByName         String?            // Denormalized for display
+  customerSignature      String?            @db.Text // Base64-encoded signature image
+  receptionCompletedAt   DateTime?          // When car reception sheet was completed
+
+  // Workflow Gates
+  inspectionCompleted    Boolean            @default(false)
+  quotationApproved      Boolean            @default(false)
+
+  // Timestamps
+  createdDate            String             // Keep for backward compatibility
+  createdAt              DateTime           @default(now())
+  confirmedDate          String?            // Keep for backward compatibility
+  confirmedAt            DateTime?
+  startedAt              DateTime?
+  completedAt            DateTime?
+  updatedAt              DateTime           @updatedAt
+
+  // Constraints
+  @@unique([vehicleId, date, time])
+  @@index([status])
+  @@index([assignedTechnicianId])
+  @@index([customerId])
+}
+
+enum QuotationStatus {
+  draft
+  sent
+  approved
+  merged
+  cancelled
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum ServiceType {
+  GENERAL_SERVICE
+  REPAIR
+  WARRANTY
+  BODY_WORK
+  ELECTRICAL
+  TYRES
+  INSPECTION
+  OTHER
 }
 
 model Quotation {
-  id              Int     @id @default(autoincrement())
-  quotationNumber String  @unique
+  id              Int               @id @default(autoincrement())
+  quotationNumber String            @unique
   date            String
   validUntil      String
   customerId      Int
@@ -98,15 +202,18 @@ model Quotation {
   vehicleMake     String
   vehicleModel    String
   vehiclePlate    String
-  items           Json    @default("[]")
-  subtotal        Float   @default(0)
-  vatRate         Float   @default(0.14)
-  vatAmount       Float   @default(0)
-  total           Float   @default(0)
+  items           Json              @default("[]")
+  subtotal        Float             @default(0)
+  vatRate         Float             @default(0.14)
+  vatAmount       Float             @default(0)
+  total           Float             @default(0)
   notes           String?
-  status          String  @default("draft")
+  status          QuotationStatus   @default(draft)
   createdBy       String
   approvedDate    String?
+
+  // Appointment relationship (back-reference)
+  appointment     Appointment?
 }
 
 model Job {
@@ -122,9 +229,12 @@ model Job {
   startDate               String
   estimatedCompletionDate String
   actualCompletionDate    String?
+  closedAt                DateTime?
   status                  String              @default("pending")
   cardStatus              JobCardStatus       @default(CHECKED_IN)
   mileageAtEntry          Int                 @default(0)
+  fuelLevelOnArrival      String?             // "E" | "1/4" | "1/2" | "3/4" | "F"
+  damageMarkers           Json?               // [{ zone: string, type: string, severity: string, notes: string }]
   assignedTechnicianId    Int?
   assignedTechnicianName  String?
   serviceAdvisorId        Int?
@@ -138,6 +248,10 @@ model Job {
   invoice                 Invoice?
   allocations             PaymentAllocation[]
   paymentStatus           String              @default("unpaid")
+  mergeLog                String?             @db.Text
+
+  // Appointment relationship (back-reference)
+  appointment             Appointment?
 }
 
 model Invoice {
@@ -158,6 +272,8 @@ model Invoice {
   paidAt           DateTime?
   status           InvoiceStatus  @default(PENDING_PAYMENT)
   paymentMethod    String?
+  paymentDate      DateTime?
+  paymentNotes     String?
   paymentReference String?
   notes            String?
   payments         Payment[]
@@ -269,8 +385,8 @@ model StockMovement {
 }
 
 model Vehicle {
-  id              Int     @id @default(autoincrement())
-  plate           String  @unique
+  id              Int           @id @default(autoincrement())
+  plate           String        @unique
   vin             String
   make            String
   model           String
@@ -278,21 +394,21 @@ model Vehicle {
   color           String
   engineType      String
   transmission    String
-  currentMileage  Int     @default(0)
-  ownerId         Int     @default(0)
-  ownerName       String  @default("")
-  ownerPhone      String  @default("")
-  ownerEmail      String  @default("")
+  currentMileage  Int           @default(0)
+  ownerId         Int           @default(0)
+  ownerName       String        @default("")
+  ownerPhone      String        @default("")
+  ownerEmail      String        @default("")
   firstRegistered String
   notes           String?
+  appointments    Appointment[]
 }
 
 model VehicleInspection {
-  id                      Int     @id @default(autoincrement())
-  inspectionNumber        String  @unique
+  id                      Int           @id @default(autoincrement())
+  inspectionNumber        String        @unique
   date                    String
   time                    String
-  appointmentId           Int?
   customerId              Int?
   customerName            String
   customerPhone           String?
@@ -300,16 +416,20 @@ model VehicleInspection {
   vehicleMake             String
   vehicleModel            String
   vehicleYear             Int?
-  mileage                 Int     @default(0)
-  fuelLevel               String  @default("1/2")
-  damageMarkers           Json    @default("[]")
-  generalNotes            String  @default("")
+  mileage                 Int           @default(0)
+  fuelLevel               String        @default("1/2")
+  damageMarkers           Json          @default("[]")
+  generalNotes            String        @default("")
   technicianName          String
   serviceAdvisorName      String?
   serviceAdvisorSignature String?
   customerSignature       String?
-  status                  String  @default("draft")
+  status                  String        @default("draft")
   createdDate             String
+  walkaroundPdfUrl        String?
+
+  // Appointment relationship (back-reference)
+  appointment             Appointment?
 }
 
 model VehicleInService {
