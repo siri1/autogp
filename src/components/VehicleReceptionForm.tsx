@@ -266,7 +266,7 @@ function SignaturePad({
   label,
   onCapture,
 }: {
-  label: string;
+  label?: string;
   onCapture: (data: string | null) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -300,7 +300,7 @@ function SignaturePad({
     const canvas = canvasRef.current!;
     const ctx    = canvas.getContext('2d')!;
     const p      = pos(e, canvas);
-    ctx.lineWidth   = 2;
+    ctx.lineWidth   = 2.5;
     ctx.strokeStyle = '#1e293b';
     ctx.lineCap     = 'round';
     ctx.lineJoin    = 'round';
@@ -334,14 +334,14 @@ function SignaturePad({
   }, []);
 
   return (
-    <div className="space-y-1.5">
-      <label className="text-sm font-medium text-slate-700">{label}</label>
+    <div className="space-y-2">
+      {label && <label className="text-sm font-medium text-slate-700 block">{label}</label>}
       <canvas
         ref={canvasRef}
-        width={500}
-        height={120}
+        width={600}
+        height={100}
         className={`w-full border-2 rounded-lg bg-white cursor-crosshair transition-colors ${
-          hasSig ? 'border-teal-400' : 'border-dashed border-slate-300'
+          hasSig ? 'border-blue-400' : 'border-dashed border-slate-300'
         }`}
         style={{ touchAction: 'none' }}
         onMouseDown={start}
@@ -353,8 +353,8 @@ function SignaturePad({
         onTouchEnd={stop}
       />
       <div className="flex gap-2">
-        <Button size="sm" variant="outline" onClick={clear} className="flex-1">Clear</Button>
-        <Button size="sm" onClick={save} className="flex-1 bg-teal-600 hover:bg-teal-700 text-white">Save Signature</Button>
+        <Button size="sm" variant="outline" onClick={clear} className="flex-1 text-xs">Clear</Button>
+        <Button size="sm" onClick={save} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white text-xs">Save</Button>
       </div>
     </div>
   );
@@ -470,159 +470,190 @@ export default function VehicleReceptionForm({
         </CardHeader>
 
         <CardContent className="space-y-6">
-          {/* Customer & Vehicle Info */}
-          <div className="grid md:grid-cols-2 gap-4">
+          {/* Customer & Vehicle Info — Quick Reference */}
+          <div className="grid md:grid-cols-2 gap-6 pb-2 border-b">
             <div>
-              <p className="text-sm text-slate-600">Customer</p>
-              <p className="font-semibold">{appointment.customerName}</p>
+              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Customer</p>
+              <p className="text-base font-semibold text-slate-900 mt-1">{appointment.customerName}</p>
+              <p className="text-sm text-slate-600 mt-1">{appointment.customerPhone}</p>
             </div>
             <div>
-              <p className="text-sm text-slate-600">Vehicle</p>
-              <p className="font-semibold">{appointment.vehicleMake} {appointment.vehicleModel} ({appointment.vehiclePlate})</p>
+              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Vehicle</p>
+              <p className="text-base font-semibold text-slate-900 mt-1">{appointment.vehicleMake} {appointment.vehicleModel}</p>
+              <p className="text-sm font-mono text-slate-600 mt-1">{appointment.vehiclePlate}</p>
             </div>
           </div>
 
-          {/* Main Reception Checklist */}
-          <div className="border-t pt-6 space-y-4">
-            <h3 className="font-semibold text-slate-900">Vehicle Reception Checklist</h3>
-
-            {/* Mileage & Fuel */}
-            <div className="grid md:grid-cols-2 gap-4">
+          {/* Main Layout: Two Columns */}
+          <div className="grid lg:grid-cols-3 gap-8">
+            {/* LEFT COLUMN: Form Fields (2 parts) */}
+            <div className="lg:col-span-1 space-y-6">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">Odometer Reading (km) *</label>
-                <input
-                  type="number"
-                  min="0"
-                  value={mileage}
-                  onChange={e => setMileage(parseInt(e.target.value) || 0)}
-                  className="w-full rounded-lg border border-slate-300 px-4 py-2 text-sm"
-                  placeholder="0"
+                <h3 className="font-semibold text-slate-900 text-sm uppercase tracking-wide mb-4">Reception Details</h3>
+
+                {/* Mileage */}
+                <div className="mb-4">
+                  <label className="block text-sm font-medium text-slate-700 mb-2">Odometer Reading (km) *</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={mileage}
+                    onChange={e => setMileage(parseInt(e.target.value) || 0)}
+                    className="w-full rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                    placeholder="0"
+                  />
+                </div>
+
+                {/* Fuel Level */}
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 mb-3">Fuel Level *</label>
+                  <FuelGaugeSelector level={fuelLevel} onChange={setFuelLevel} />
+                </div>
+              </div>
+
+              {/* Vehicle Condition */}
+              <div>
+                <h3 className="font-semibold text-slate-900 text-sm uppercase tracking-wide mb-4">Condition Report</h3>
+                <label className="block text-sm font-medium text-slate-700 mb-2">Overall Condition *</label>
+                <textarea
+                  value={condition}
+                  onChange={e => setCondition(e.target.value)}
+                  placeholder="Paint condition, dents, scratches, interior cleanliness, glass condition..."
+                  className="w-full rounded-lg border border-slate-300 px-4 py-2.5 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500 resize-none"
+                  rows={5}
                 />
               </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">Fuel Level *</label>
-                <FuelGaugeSelector level={fuelLevel} onChange={setFuelLevel} />
-              </div>
             </div>
 
-            {/* Vehicle Condition */}
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-2">Vehicle Condition on Arrival *</label>
-              <textarea
-                value={condition}
-                onChange={e => setCondition(e.target.value)}
-                placeholder="Note overall condition: paint, dents, scratches, interior cleanliness, etc."
-                className="w-full rounded-lg border border-slate-300 px-4 py-2 text-sm h-20"
-              />
+            {/* CENTER & RIGHT: Vehicle Sketch & Damage Assessment (2 parts) */}
+            <div className="lg:col-span-2 space-y-6">
+              {/* Vehicle Sketch Section */}
+              <div className="flex flex-col items-center space-y-4 bg-slate-50 rounded-xl p-6">
+                <div>
+                  <h3 className="font-semibold text-slate-900 text-sm uppercase tracking-wide mb-1">Vehicle Damage Diagram</h3>
+                  <p className="text-xs text-slate-600">Click zones to mark damage • 🟡 Minor | 🟠 Moderate | 🔴 Severe</p>
+                </div>
+
+                {/* Car Diagram — Optimized Size */}
+                <div className="w-full max-w-md px-4">
+                  <CarDiagram
+                    markers={damageMarkers}
+                    selectedZone={selectedZone}
+                    onZoneClick={handleZoneClick}
+                  />
+                </div>
+              </div>
+
+              {/* Damage Form (shown when zone selected) */}
+              {showDamageForm && selectedZone && (
+                <div className="p-4 bg-orange-50 border border-orange-200 rounded-lg space-y-3 max-w-sm">
+                  <p className="font-semibold text-orange-800 text-sm">
+                    Mark Damage: <span className="text-orange-700 font-bold">{ZONE_LABELS[selectedZone]}</span>
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="text-xs font-medium text-slate-700 block mb-1.5">Type</label>
+                      <select
+                        value={damageForm.type}
+                        onChange={e => setDamageForm(p => ({ ...p, type: e.target.value }))}
+                        className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                      >
+                        {DAMAGE_TYPES.map(d => <option key={d.value} value={d.value}>{d.icon} {d.label}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-slate-700 block mb-1.5">Severity</label>
+                      <select
+                        value={damageForm.severity}
+                        onChange={e => setDamageForm(p => ({ ...p, severity: e.target.value as DamageSeverity }))}
+                        className="w-full border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs"
+                      >
+                        {DAMAGE_SEVERITIES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
+                      </select>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Notes..."
+                    value={damageForm.notes}
+                    onChange={e => setDamageForm(p => ({ ...p, notes: e.target.value }))}
+                    className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-xs"
+                  />
+                  <div className="flex gap-2 justify-end pt-2">
+                    <Button size="sm" variant="outline" onClick={() => { setShowDamageForm(false); setSelectedZone(null); }}>Cancel</Button>
+                    <Button size="sm" onClick={addDamage} className="bg-orange-600 hover:bg-orange-700 text-white">Add</Button>
+                  </div>
+                </div>
+              )}
+
+              {/* Damage List */}
+              {damageMarkers.length > 0 && (
+                <div className="bg-orange-50 rounded-lg border border-orange-200 p-4">
+                  <h4 className="font-semibold text-slate-900 text-sm mb-3 uppercase tracking-wide">Damage Records ({damageMarkers.length})</h4>
+                  <div className="space-y-2 max-h-48 overflow-y-auto">
+                    {damageMarkers.map(m => (
+                      <div key={m.id} className="flex items-center gap-2 p-2.5 bg-white border border-orange-100 rounded-lg text-xs">
+                        <span className="font-medium text-slate-700 flex-1 min-w-0">{m.zoneName}</span>
+                        <Badge className={`text-xs shrink-0 ${SEVERITY_BADGE[m.severity]}`}>{m.type}</Badge>
+                        <Badge className={`text-xs shrink-0 ${SEVERITY_BADGE[m.severity]}`}>{m.severity}</Badge>
+                        {m.notes && <span className="text-slate-500 text-xs hidden sm:inline truncate max-w-20">{m.notes}</span>}
+                        <button onClick={() => removeMarker(m.id)} className="text-slate-300 hover:text-red-500 shrink-0 ml-1"><Trash2 className="h-3.5 w-3.5" /></button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Vehicle Sketch with Damage Marking */}
-          <div className="border-t pt-6 space-y-4">
-            <h3 className="font-semibold text-slate-900">Vehicle Damage Assessment</h3>
-            <p className="text-sm text-slate-600">Click on any zone to mark damage. Zones are colour-coded: 🟡 Minor | 🟠 Moderate | 🔴 Severe</p>
-
-            {/* Car Diagram */}
-            <CarDiagram
-              markers={damageMarkers}
-              selectedZone={selectedZone}
-              onZoneClick={handleZoneClick}
-            />
-
-            {/* Damage Form (shown when zone selected) */}
-            {showDamageForm && selectedZone && (
-              <div className="p-4 bg-orange-50 border border-orange-200 rounded-lg space-y-3">
-                <p className="font-semibold text-orange-800 text-sm">
-                  Adding damage to: <span className="text-orange-700">{ZONE_LABELS[selectedZone]}</span>
-                </p>
-                <div className="grid md:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs font-medium text-slate-700">Damage Type</label>
-                    <select
-                      value={damageForm.type}
-                      onChange={e => setDamageForm(p => ({ ...p, type: e.target.value }))}
-                      className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm"
-                    >
-                      {DAMAGE_TYPES.map(d => <option key={d.value} value={d.value}>{d.icon} {d.label}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-xs font-medium text-slate-700">Severity</label>
-                    <select
-                      value={damageForm.severity}
-                      onChange={e => setDamageForm(p => ({ ...p, severity: e.target.value as DamageSeverity }))}
-                      className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm"
-                    >
-                      {DAMAGE_SEVERITIES.map(s => <option key={s.value} value={s.value}>{s.label}</option>)}
-                    </select>
-                  </div>
-                </div>
+          {/* BOTTOM SECTION: Receptionist & Signature */}
+          <div className="border-t pt-6 space-y-6">
+            <div className="grid md:grid-cols-2 gap-6">
+              {/* Receptionist Details */}
+              <div>
+                <h3 className="font-semibold text-slate-900 text-sm uppercase tracking-wide mb-4">Receptionist</h3>
+                <label className="block text-sm font-medium text-slate-700 mb-2">Received By *</label>
                 <input
                   type="text"
-                  placeholder="Notes (optional)"
-                  value={damageForm.notes}
-                  onChange={e => setDamageForm(p => ({ ...p, notes: e.target.value }))}
-                  className="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm"
+                  value={receivedByName}
+                  onChange={e => setReceivedByName(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                  placeholder={currentUserName}
                 />
-                <div className="flex gap-2 justify-end">
-                  <Button size="sm" variant="outline" onClick={() => { setShowDamageForm(false); setSelectedZone(null); }}>Cancel</Button>
-                  <Button size="sm" onClick={addDamage} className="bg-orange-600 hover:bg-orange-700 text-white">Add Damage</Button>
+              </div>
+
+              {/* Customer Signature */}
+              <div>
+                <h3 className="font-semibold text-slate-900 text-sm uppercase tracking-wide mb-4">Signature</h3>
+                <p className="text-xs text-slate-600 mb-3">Customer acknowledgment</p>
+                <div className="border-2 border-dashed border-slate-300 rounded-lg overflow-hidden">
+                  <SignaturePad label="" onCapture={setCustomerSig} />
                 </div>
               </div>
-            )}
-
-            {/* Damage List */}
-            {damageMarkers.length > 0 && (
-              <div className="space-y-2">
-                <h4 className="font-semibold text-slate-800 text-sm">Damage Records ({damageMarkers.length})</h4>
-                <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                  {damageMarkers.map(m => (
-                    <div key={m.id} className="flex items-center gap-2 p-2 bg-slate-50 border border-slate-200 rounded-lg text-xs">
-                      <span className="font-medium text-slate-700 flex-1">{m.zoneName}</span>
-                      <Badge className={`text-xs ${SEVERITY_BADGE[m.severity]}`}>{m.type}</Badge>
-                      <Badge className={`text-xs ${SEVERITY_BADGE[m.severity]}`}>{m.severity}</Badge>
-                      {m.notes && <span className="text-slate-500 truncate max-w-24">{m.notes}</span>}
-                      <button onClick={() => removeMarker(m.id)} className="text-slate-300 hover:text-red-500"><Trash2 className="h-3 w-3" /></button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Receptionist Details */}
-          <div className="border-t pt-6 space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-2">Received By (Receptionist Name) *</label>
-              <input
-                type="text"
-                value={receivedByName}
-                onChange={e => setReceivedByName(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-4 py-2 text-sm"
-                placeholder={currentUserName}
-              />
             </div>
           </div>
 
-          {/* Customer Signature */}
-          <div className="border-t pt-6 space-y-4">
-            <h3 className="font-semibold text-slate-900">Customer Acknowledgment</h3>
-            <p className="text-sm text-slate-600">Customer signature to acknowledge receipt in the condition noted above.</p>
-            <SignaturePad label="Customer Signature" onCapture={setCustomerSig} />
-            {customerSig && (
-              <div className="p-2 bg-green-50 border border-green-200 rounded-lg flex items-center gap-2">
-                <div className="h-4 w-4 rounded-full bg-green-500" />
-                <p className="text-sm text-green-700">Signature captured</p>
-              </div>
-            )}
-          </div>
+          {/* Signature Confirmation */}
+          {customerSig && (
+            <div className="p-3 bg-green-50 border border-green-200 rounded-lg flex items-center gap-3">
+              <div className="h-5 w-5 rounded-full bg-green-500" />
+              <p className="text-sm font-medium text-green-800">Customer signature captured</p>
+            </div>
+          )}
 
           {/* Action Buttons */}
-          <div className="border-t pt-6 flex gap-3 justify-end">
-            {onClose && <Button variant="outline" onClick={onClose}>Cancel</Button>}
-            <Button onClick={handleSubmit} className="bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-2">
+          <div className="border-t pt-8 flex gap-3 justify-end">
+            {onClose && (
+              <Button variant="outline" onClick={onClose} className="px-6 py-2.5 text-sm font-medium">
+                Cancel
+              </Button>
+            )}
+            <Button
+              onClick={handleSubmit}
+              className="bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-medium px-6 py-2.5 text-sm flex items-center gap-2 shadow-sm"
+            >
               <Download className="h-4 w-4" />
-              Generate & Print PDF
+              Generate PDF
             </Button>
           </div>
         </CardContent>
