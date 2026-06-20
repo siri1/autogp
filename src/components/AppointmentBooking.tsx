@@ -698,7 +698,9 @@ export default function AppointmentBooking({
       });
 
       if (!response.ok) {
-        console.error('Failed to save reception data:', response.statusText);
+        const errorData = await response.json();
+        console.error('Failed to save reception data:', response.statusText, errorData);
+        alert(`Erro ao guardar dados: ${errorData.error || response.statusText}`);
         return;
       }
 

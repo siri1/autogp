@@ -55,22 +55,28 @@ export async function PATCH(
       );
     }
 
+    // Prepare update data with proper type conversion
+    const updateData: any = {
+      mileageOnArrival: parseInt(body.mileageOnArrival, 10),
+      fuelLevel: String(body.fuelLevel),
+      vehicleCondition: body.vehicleCondition ? String(body.vehicleCondition) : null,
+      damageNotes: body.damageNotes ? String(body.damageNotes) : null,
+      damageMarkers: body.damageMarkers ? JSON.parse(JSON.stringify(body.damageMarkers)) : null,
+      receivedByName: body.receivedByName ? String(body.receivedByName) : null,
+      customerSignature: body.customerSignature ? String(body.customerSignature) : null,
+      receptionCompletedAt: body.receptionCompletedAt
+        ? new Date(body.receptionCompletedAt)
+        : null,
+    };
+
+    if (body.status) {
+      updateData.status = body.status;
+    }
+
     // Update appointment with reception data
     const updated = await prisma.appointment.update({
       where: { id: appointmentId },
-      data: {
-        mileageOnArrival: body.mileageOnArrival,
-        fuelLevel: body.fuelLevel,
-        vehicleCondition: body.vehicleCondition || null,
-        damageNotes: body.damageNotes || null,
-        damageMarkers: body.damageMarkers || null,
-        receivedByName: body.receivedByName || null,
-        customerSignature: body.customerSignature || null,
-        status: body.status || undefined,
-        receptionCompletedAt: body.receptionCompletedAt
-          ? new Date(body.receptionCompletedAt)
-          : null,
-      },
+      data: updateData,
     });
 
     await prisma.$disconnect();
@@ -82,9 +88,11 @@ export async function PATCH(
     });
   } catch (error) {
     await prisma.$disconnect();
-    console.error('[API] Reception save error:', error);
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    console.error('[API] Reception save error:', errorMsg);
+    console.error('[API] Full error:', error);
     return NextResponse.json(
-      { error: 'Internal server error' },
+      { error: errorMsg || 'Internal server error' },
       { status: 500 }
     );
   }
