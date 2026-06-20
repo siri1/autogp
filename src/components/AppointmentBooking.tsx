@@ -1806,7 +1806,7 @@ export default function AppointmentBooking({
                               </Button>
                             </>
                           )}
-                          {(apt.status === 'MARCACAO' || apt.status === 'confirmed') && (
+                          {(apt.status === 'MARCACAO' || apt.status === 'confirmed' || apt.status === 'scheduled') && (
                             <Button
                               size="sm"
                               className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
