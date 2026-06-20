@@ -6,7 +6,6 @@ import { useTechnicians, useServiceAdvisors } from '@/hooks/useUsers';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import VehicleReceptionForm from '@/components/VehicleReceptionForm';
 import {
   Dialog,
   DialogContent,
@@ -350,7 +349,6 @@ export default function AppointmentBooking({
   const [showNewAppointmentDialog, setShowNewAppointmentDialog] = useState(false);
   const [showAppointmentDetailModal, setShowAppointmentDetailModal] = useState(false);
   const [selectedAppointmentDetail, setSelectedAppointmentDetail] = useState<Appointment | null>(null);
-  const [showReceptionForm, setShowReceptionForm] = useState(false);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('all');
@@ -1966,7 +1964,11 @@ export default function AppointmentBooking({
                   Print Slip
                 </Button>
                 <Button
-                  onClick={() => setShowReceptionForm(true)}
+                  onClick={() => {
+                    setReceptionApt(selectedAppointmentDetail);
+                    setShowReceptionSheet(true);
+                    setShowAppointmentDetailModal(false);
+                  }}
                   className="bg-teal-600 hover:bg-teal-700 text-white"
                 >
                   <Car className="h-4 w-4 mr-2" />
@@ -2010,27 +2012,6 @@ export default function AppointmentBooking({
           )}
         </DialogContent>
       </Dialog>
-
-      {/* ── Vehicle Reception Form Dialog ──────────────────────────────────── */}
-      {showReceptionForm && selectedAppointmentDetail && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg max-w-6xl max-h-[90vh] overflow-y-auto w-full">
-            <VehicleReceptionForm
-              appointment={selectedAppointmentDetail}
-              currentUserName={selectedAppointmentDetail.serviceAdvisorName || 'Reception'}
-              onClose={() => {
-                setShowReceptionForm(false);
-                setShowAppointmentDetailModal(false);
-              }}
-              onSave={(data) => {
-                console.log('Reception form saved:', data);
-                setShowReceptionForm(false);
-                setShowAppointmentDetailModal(false);
-              }}
-            />
-          </div>
-        </div>
-      )}
 
       {/* ── Job Card Dialog ─────────────────────────────────────────────────── */}
       <Dialog open={showJobCardDialog} onOpenChange={setShowJobCardDialog}>
