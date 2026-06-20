@@ -524,14 +524,14 @@ export default function AppointmentBooking({
     return `APT-${year}-${String(appointments.length + 1).padStart(3, '0')}`;
   };
 
-  const saveAppointment = () => {
-    const apt: Appointment = {
-      id: generateSafeId(),
+  const saveAppointment = async () => {
+    // Create appointment object without ID (will be assigned by database)
+    const aptData: Partial<Appointment> = {
       appointmentNumber: generateAppointmentNumber(),
       date: newAppointment.date!,
       time: newAppointment.time!,
       duration: newAppointment.duration!,
-      customerId: pickedCustomer?.id ?? generateSafeId(),
+      customerId: pickedCustomer?.id || 0,
       customerName: newAppointment.customerName!,
       customerPhone: newAppointment.customerPhone!,
       customerEmail: newAppointment.customerEmail,
@@ -550,6 +550,33 @@ export default function AppointmentBooking({
       serviceAdvisorName: newAppointment.serviceAdvisorName,
       createdDate: today(),
     };
+
+    // Persist to database first
+    try {
+      const response = await fetch('/api/appointments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify([aptData]),
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        alert(`Erro ao criar marcação: ${error.error || 'Unknown error'}`);
+        return;
+      }
+
+      // Re-fetch appointments from database to get the real IDs
+      const appointmentsRes = await fetch('/api/appointments');
+      const updatedAppointments = await appointmentsRes.json();
+      setAppointments(() => updatedAppointments);
+    } catch (error) {
+      console.error('Failed to save appointment:', error);
+      alert('Erro ao criar marcação: Falha na comunicação com servidor');
+      return;
+    }
+
+    // Create final appointment object with correct data
+    const apt = aptData as Appointment;
 
     // Persist vehicle to CRM if it doesn't exist or update association
     if (pickedCustomer && pickedVehicle) {
@@ -596,7 +623,7 @@ export default function AppointmentBooking({
       }
     }
 
-    setAppointments(prev => [apt, ...prev]);
+    // UI state cleanup (appointment already persisted and reloaded from database)
     setShowNewAppointmentDialog(false);
     setNewAppointment({ date: today(), time: '09:00', duration: 2, status: AppointmentStatus.MARCACAO });
     resetPicker();
