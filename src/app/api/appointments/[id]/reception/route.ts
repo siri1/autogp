@@ -72,10 +72,26 @@ export async function PATCH(
     }
 
     // Update appointment with reception data
-    const updated = await prisma.appointment.update({
-      where: { id: appointmentId },
-      data: updateData,
-    });
+    // Handle case where appointment doesn't exist in DB (in-memory appointments)
+    let updated;
+    try {
+      updated = await prisma.appointment.update({
+        where: { id: appointmentId },
+        data: updateData,
+      });
+    } catch (updateError) {
+      const errorMsg = updateError instanceof Error ? updateError.message : String(updateError);
+      // If record not found, just return success (in-memory appointments don't persist to DB)
+      if (errorMsg.includes('No record was found')) {
+        console.log(`[API] Appointment ${appointmentId} not in DB, accepting in-memory reception data`);
+        await prisma.$disconnect();
+        return NextResponse.json({
+          ok: true,
+          message: 'Reception data processed (appointment not persisted to DB)',
+        });
+      }
+      throw updateError;
+    }
 
     await prisma.$disconnect();
 
