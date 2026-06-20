@@ -45,7 +45,7 @@ import { type VehicleInspection } from '@/lib/vehicle-inspection';
 import type { VehicleInService } from '@/components/VehiclesInService';
 import { type Vehicle } from '@/components/VehicleDatabase';
 import WalkAroundInspection from '@/components/WalkAroundInspection';
-import VehicleDefectMarking, { type DamageMarker } from '@/components/VehicleDefectMarking';
+import VehicleReceptionInspection, { type DamageMarker } from '@/components/VehicleReceptionInspection';
 import { type Part } from '@/components/PartsInventory';
 import LabourPickerDialog from '@/components/LabourPickerDialog';
 import PartsPickerDialog from '@/components/PartsPickerDialog';
@@ -85,7 +85,7 @@ export interface Appointment {
   assignedTechnicianName?: string;
   serviceAdvisorId?: number;
   serviceAdvisorName?: string;
-  status: 'scheduled' | 'confirmed' | 'checked-in' | 'in-progress' | 'completed' | 'no-show' | 'cancelled';
+  status: 'scheduled' | 'confirmed' | 'checked-in' | 'in-progress' | 'completed' | 'no-show' | 'cancelled' | 'MARCACAO' | 'RECEPCAO_CONFIRMADA' | 'RECEPCAO_CONCLUIDA' | 'ORCAMENTACAO' | 'ORCAMENTO_ACEITE' | 'ORDEM_SERVICO' | 'TRABALHO_CONCLUIDO' | 'FATURADO' | 'PAGO' | 'CANCELADO';
   bayNumber?: number;
   estimatedCost?: number;
   notes?: string;
@@ -94,6 +94,9 @@ export interface Appointment {
   jobCardId?: number;
   quotationId?: number;
   walkAroundInspectionId?: number;
+  mileageOnArrival?: number;
+  fuelLevel?: string;
+  damageMarkers?: DamageMarker[];
 }
 
 // ── Status Enum Mapping ────────────────────────────────────────────────────
@@ -665,58 +668,23 @@ export default function AppointmentBooking({
     setShowDefectMarking(true);
   };
 
-  const handleDefectMarkingComplete = (markers: any[]) => {
-    // Store defect markers and transition to reception sheet
-    setDefectMarkers(markers);
-    setShowDefectMarking(false);
-    setReceptionApt(defectMarkingApt);
-    // Show reception sheet after brief delay
-    setTimeout(() => setShowReceptionSheet(true), 300);
-  };
-
-  const completeCheckIn = async () => {
-    if (!checkInApt || !checkInMileage) return;
-
-    // Save vehicle mileage to database
-    try {
-      await fetch('/api/vehicle-checkin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          plate: checkInApt.vehiclePlate,
-          make: checkInApt.vehicleMake,
-          model: checkInApt.vehicleModel,
-          mileage: parseInt(checkInMileage, 10),
-          ownerId: checkInApt.customerId,
-          ownerName: checkInApt.customerName,
-          ownerPhone: checkInApt.customerPhone,
-          ownerEmail: checkInApt.customerEmail,
-        }),
-      });
-    } catch (e) {
-      console.error('Failed to save vehicle mileage:', e);
-    }
-
-    updateAppointmentStatus(checkInApt.id, 'checked-in');
-    onInspectionRequested?.(checkInApt);
-    setShowCheckInDialog(false);
-  };
-
-  const handleReceptionSheetSave = async (receptionData: CarReceptionSheetData) => {
-    if (!receptionApt) return;
+  const handleReceptionInspectionComplete = async (data: {
+    damageMarkers: DamageMarker[];
+    mileageOnArrival: number;
+    fuelLevel: string;
+  }) => {
+    if (!defectMarkingApt) return;
 
     try {
-      // Save reception data to appointment via API
-      const response = await fetch(`/api/appointments/${receptionApt.id}/reception`, {
+      // Save combined reception data to appointment via API
+      const response = await fetch(`/api/appointments/${defectMarkingApt.id}/reception`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          mileageOnArrival: receptionData.mileageOnArrival,
-          fuelLevel: receptionData.fuelLevel,
-          vehicleCondition: receptionData.vehicleCondition,
-          damageNotes: receptionData.damageNotes,
-          receivedByName: receptionData.receivedByName,
-          customerSignature: receptionData.customerSignatureBase64,
+          mileageOnArrival: data.mileageOnArrival,
+          fuelLevel: data.fuelLevel,
+          damageMarkers: data.damageMarkers,
+          status: 'RECEPCAO_CONFIRMADA',
           receptionCompletedAt: new Date().toISOString(),
         }),
       });
@@ -729,27 +697,23 @@ export default function AppointmentBooking({
       // Update local state
       setAppointments(prev =>
         prev.map(apt =>
-          apt.id === receptionApt.id
+          apt.id === defectMarkingApt.id
             ? {
                 ...apt,
-                mileageOnArrival: receptionData.mileageOnArrival,
-                fuelLevel: receptionData.fuelLevel,
-                vehicleCondition: receptionData.vehicleCondition,
-                damageNotes: receptionData.damageNotes,
-                receivedByName: receptionData.receivedByName,
+                mileageOnArrival: data.mileageOnArrival,
+                fuelLevel: data.fuelLevel,
+                damageMarkers: data.damageMarkers as any,
+                status: 'RECEPCAO_CONFIRMADA',
               }
             : apt
         )
       );
 
-      // Close reception sheet and proceed with vehicle check-in
-      setShowReceptionSheet(false);
-      setCheckInApt(receptionApt);
-      setCheckInMileage(receptionData.mileageOnArrival.toString());
-      setCheckInFuel(receptionData.fuelLevel);
+      // Close modal
+      setShowDefectMarking(false);
 
-      // Complete the check-in workflow
-      setTimeout(() => completeCheckIn(), 500);
+      // Show success toast
+      console.log('✓ Recepção confirmada. Viatura pronta para orçamentação.');
     } catch (e) {
       console.error('Error saving reception data:', e);
     }
@@ -1537,7 +1501,7 @@ export default function AppointmentBooking({
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right space-x-2">
-                          {(apt.status === 'scheduled' || apt.status === 'confirmed') && (
+                          {(apt.status === 'scheduled' || apt.status === 'confirmed' || apt.status === 'MARCACAO') && (
                             <>
                               <Button
                                 size="sm"
@@ -1557,14 +1521,17 @@ export default function AppointmentBooking({
                               </Button>
                             </>
                           )}
-                          {apt.status === 'confirmed' && (
+                          {(apt.status === 'MARCACAO' || apt.status === 'confirmed') && (
                             <Button
                               size="sm"
-                              variant="outline"
-                              className="text-xs"
-                              onClick={() => handleCheckIn(apt)}
+                              className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                              onClick={() => {
+                                setDefectMarkingApt(apt);
+                                setShowDefectMarking(true);
+                              }}
                             >
-                              Check In
+                              <CheckCircle className="h-4 w-4 mr-1" />
+                              Confirmar Recepção
                             </Button>
                           )}
                           {(apt.status === 'in-progress' || apt.status === 'completed') && (
@@ -1800,16 +1767,21 @@ export default function AppointmentBooking({
                         </div>
                       </div>
                       <div className="flex flex-col gap-2 shrink-0">
-                        {(apt.status === 'scheduled' || apt.status === 'confirmed') && (
+                        {(apt.status === 'scheduled' || apt.status === 'confirmed' || apt.status === 'MARCACAO') && (
                           <>
                             {apt.status === 'scheduled' && (
                               <Button onClick={() => handleConfirm(apt)} size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white">
                                 <CheckCircle className="h-4 w-4 mr-1" />Confirm
                               </Button>
                             )}
-                            <Button onClick={() => handleCheckIn(apt)} size="sm" className="bg-teal-600 hover:bg-teal-700 text-white">
-                              <ClipboardList className="h-4 w-4 mr-1" />Check In
-                            </Button>
+                            {apt.status !== 'scheduled' && (
+                              <Button onClick={() => {
+                                setDefectMarkingApt(apt);
+                                setShowDefectMarking(true);
+                              }} size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white">
+                                <CheckCircle className="h-4 w-4 mr-1" />Confirmar Recepção
+                              </Button>
+                            )}
                             <Button onClick={() => handleRebook(apt)} size="sm" variant="outline" className="text-blue-600 border-blue-200 hover:bg-blue-50">
                               <Calendar className="h-4 w-4 mr-1" />Rebook
                             </Button>
@@ -2774,79 +2746,12 @@ export default function AppointmentBooking({
       </Dialog>
 
       {/* Check-In Dialog */}
-      <Dialog open={showCheckInDialog} onOpenChange={setShowCheckInDialog}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>Check In — {checkInApt?.appointmentNumber}</DialogTitle>
-            <DialogDescription>
-              {checkInApt?.vehicleMake} {checkInApt?.vehicleModel} · {checkInApt?.vehiclePlate}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            {isExistingVehicle && lastMileage !== null && (
-              <div className="bg-blue-50 border border-blue-200 rounded-md p-3">
-                <p className="text-sm text-blue-700">
-                  <span className="font-semibold">Last mileage:</span> {lastMileage.toLocaleString()} km
-                </p>
-              </div>
-            )}
-            {!isExistingVehicle && (
-              <div className="bg-amber-50 border border-amber-200 rounded-md p-3">
-                <p className="text-sm text-amber-700">
-                  <span className="font-semibold">New vehicle</span> — mileage will be saved to database
-                </p>
-              </div>
-            )}
-            <div>
-              <label className="block text-sm font-medium mb-2">Current Mileage (KM)</label>
-              <input
-                type="number"
-                value={checkInMileage}
-                onChange={(e) => setCheckInMileage(e.target.value)}
-                placeholder={isExistingVehicle ? `Last: ${lastMileage} km` : 'Enter current mileage'}
-                className="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
-              {isExistingVehicle && lastMileage !== null && (
-                <p className="text-xs text-slate-500 mt-1">
-                  Change from last: {(parseInt(checkInMileage || '0', 10) - lastMileage).toLocaleString()} km
-                </p>
-              )}
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-2">Fuel Level</label>
-              <select
-                value={checkInFuel}
-                onChange={(e) => setCheckInFuel(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <option value="E">Empty</option>
-                <option value="1/4">1/4 Tank</option>
-                <option value="1/2">1/2 Tank</option>
-                <option value="3/4">3/4 Tank</option>
-                <option value="F">Full</option>
-              </select>
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowCheckInDialog(false)}>Cancel</Button>
-            <Button onClick={completeCheckIn} className="bg-teal-600 hover:bg-teal-700 text-white">
-              <CheckCircle className="h-4 w-4 mr-2" />Check In & Start Inspection
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Defect Marking Modal (Pre-Reception Sheet) */}
+      {/* Combined Vehicle Reception Inspection Modal */}
       {showDefectMarking && defectMarkingApt && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 overflow-y-auto">
           <div className="bg-white rounded-lg shadow-lg w-full max-w-5xl my-8 mx-4 p-6">
             <div className="flex items-center justify-between mb-6">
-              <div>
-                <h2 className="text-2xl font-bold">Vehicle Defect Marking</h2>
-                <p className="text-sm text-slate-600 mt-1">
-                  {defectMarkingApt.appointmentNumber} — {defectMarkingApt.vehicleMake} {defectMarkingApt.vehicleModel} ({defectMarkingApt.vehiclePlate})
-                </p>
-              </div>
+              <div />
               <button
                 onClick={() => setShowDefectMarking(false)}
                 className="rounded-lg p-2 hover:bg-gray-100"
@@ -2855,24 +2760,10 @@ export default function AppointmentBooking({
               </button>
             </div>
 
-            <VehicleDefectMarking
+            <VehicleReceptionInspection
               appointment={defectMarkingApt}
-              onComplete={handleDefectMarkingComplete}
+              onComplete={handleReceptionInspectionComplete}
               onCancel={() => setShowDefectMarking(false)}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Car Reception Sheet Modal */}
-      {showReceptionSheet && receptionApt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 overflow-y-auto">
-          <div className="bg-white rounded-lg shadow-lg w-full max-w-2xl my-8 mx-4">
-            <CarReceptionSheet
-              appointment={receptionApt}
-              currentUserName="Current User"
-              onClose={() => setShowReceptionSheet(false)}
-              onSave={handleReceptionSheetSave}
             />
           </div>
         </div>

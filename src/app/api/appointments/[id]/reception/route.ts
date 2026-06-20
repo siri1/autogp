@@ -15,10 +15,12 @@ function createPrisma() {
  * {
  *   mileageOnArrival: number,
  *   fuelLevel: string,
- *   vehicleCondition: string,
+ *   vehicleCondition?: string,
  *   damageNotes?: string,
- *   receivedByName: string,
+ *   damageMarkers?: Array<{ zone, type, severity, notes }>,
+ *   receivedByName?: string,
  *   customerSignature?: string (base64),
+ *   status?: 'RECEPCAO_CONFIRMADA' | 'RECEPCAO_CONCLUIDA' | ...
  *   receptionCompletedAt: ISO datetime
  * }
  */
@@ -43,14 +45,11 @@ export async function PATCH(
     // Validate required fields
     if (
       body.mileageOnArrival === undefined ||
-      !body.fuelLevel ||
-      !body.vehicleCondition ||
-      !body.receivedByName
+      !body.fuelLevel
     ) {
       return NextResponse.json(
         {
-          error:
-            'Missing required fields: mileageOnArrival, fuelLevel, vehicleCondition, receivedByName',
+          error: 'Missing required fields: mileageOnArrival, fuelLevel',
         },
         { status: 400 }
       );
@@ -62,10 +61,12 @@ export async function PATCH(
       data: {
         mileageOnArrival: body.mileageOnArrival,
         fuelLevel: body.fuelLevel,
-        vehicleCondition: body.vehicleCondition,
+        vehicleCondition: body.vehicleCondition || null,
         damageNotes: body.damageNotes || null,
-        receivedByName: body.receivedByName,
+        damageMarkers: body.damageMarkers || null,
+        receivedByName: body.receivedByName || null,
         customerSignature: body.customerSignature || null,
+        status: body.status || undefined,
         receptionCompletedAt: body.receptionCompletedAt
           ? new Date(body.receptionCompletedAt)
           : null,
