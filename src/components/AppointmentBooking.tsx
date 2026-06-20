@@ -836,6 +836,66 @@ export default function AppointmentBooking({
     }
   };
 
+  const handleIssueInvoice = async (apt: Appointment) => {
+    if (!confirm(`Confirma a emissão de fatura para ${apt.vehiclePlate}?`)) {
+      return;
+    }
+
+    try {
+      // Get the job ID from the appointment
+      if (!apt.jobCardId) {
+        alert('Erro: Nenhuma ordem de serviço associada a esta marcação.');
+        return;
+      }
+
+      // Call job status endpoint to create/finalize invoice
+      const response = await fetch(`/api/jobs/${apt.jobCardId}/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: 'completed',
+          customerName: apt.customerName,
+          customerPhone: apt.customerPhone,
+          vehicleMake: apt.vehicleMake,
+          vehicleModel: apt.vehicleModel,
+          vehiclePlate: apt.vehiclePlate,
+          serviceType: apt.serviceType,
+          items: [],
+          subtotal: 0,
+          vatAmount: 0,
+          total: 0,
+        }),
+      });
+
+      if (!response.ok) {
+        console.error('Failed to issue invoice:', response.statusText);
+        const error = await response.json();
+        alert(`Erro ao emitir fatura: ${error.error || response.statusText}`);
+        return;
+      }
+
+      const result = await response.json();
+
+      // Update appointment status to FATURADO
+      setAppointments(prev =>
+        prev.map(a =>
+          a.id === apt.id
+            ? { ...a, status: 'FATURADO' }
+            : a
+        )
+      );
+
+      // Close detail modal
+      setShowAppointmentDetailModal(false);
+
+      console.log(`✓ Fatura ${result.invoice?.invoiceNumber} emitida com sucesso.`);
+      alert(`✓ Fatura emitida: ${result.invoice?.invoiceNumber}`);
+    } catch (e) {
+      console.error('Error issuing invoice:', e);
+      alert('Erro ao emitir fatura. Verifique a consola.');
+    }
+  };
+
   const handleRebook = (apt: Appointment) => {
     setRebookApt(apt);
     setRebookDate(apt.date);
@@ -1681,6 +1741,16 @@ export default function AppointmentBooking({
                               Terminar
                             </Button>
                           )}
+                          {(apt.status === 'TRABALHO_CONCLUIDO') && (
+                            <Button
+                              size="sm"
+                              className="text-xs bg-green-600 hover:bg-green-700 text-white"
+                              onClick={() => handleIssueInvoice(apt)}
+                            >
+                              <FileText className="h-4 w-4 mr-1" />
+                              Fatura
+                            </Button>
+                          )}
                           {(apt.status === 'in-progress' || apt.status === 'completed') && (
                             <Button
                               size="sm"
@@ -1967,6 +2037,16 @@ export default function AppointmentBooking({
                             </Button>
                           </>
                         )}
+                        {(apt.status === 'TRABALHO_CONCLUIDO') && (
+                          <>
+                            <Button onClick={() => handleIssueInvoice(apt)} size="sm" className="bg-green-600 hover:bg-green-700 text-white">
+                              <FileText className="h-4 w-4 mr-1" />Emitir Fatura
+                            </Button>
+                            <Button onClick={() => handleRebook(apt)} size="sm" variant="outline" className="text-blue-600 border-blue-200 hover:bg-blue-50">
+                              <Calendar className="h-4 w-4 mr-1" />Rebook
+                            </Button>
+                          </>
+                        )}
                         {apt.walkAroundInspectionId && !jobCards[apt.id] && (
                           <Button onClick={() => openQuotation(apt)} size="sm" variant="outline" className="text-purple-600 border-purple-200 hover:bg-purple-50">
                             <FileText className="h-4 w-4 mr-1" />{t.aptQuotation}
@@ -2149,6 +2229,15 @@ export default function AppointmentBooking({
                     >
                       <CheckCircle className="h-4 w-4 mr-2" />
                       Terminar o Trabalho
+                    </Button>
+                  )}
+                  {(selectedAppointmentDetail.status === 'TRABALHO_CONCLUIDO') && (
+                    <Button
+                      onClick={() => handleIssueInvoice(selectedAppointmentDetail)}
+                      className="bg-green-600 hover:bg-green-700 text-white"
+                    >
+                      <FileText className="h-4 w-4 mr-2" />
+                      Emitir Fatura
                     </Button>
                   )}
                   <Button variant="outline" onClick={() => setShowAppointmentDetailModal(false)}>
