@@ -172,22 +172,16 @@ enum QuotationStatus {
 }
 
 enum AppointmentStatus {
-  PENDING
-  CONFIRMED
-  IN_PROGRESS
-  COMPLETED
-  CANCELLED
-  NO_SHOW
-  MARCACAO
-  RECEPCAO_CONFIRMADA
-  RECEPCAO_CONCLUIDA
-  ORCAMENTACAO
-  ORCAMENTO_ACEITE
-  ORDEM_SERVICO
-  TRABALHO_CONCLUIDO
-  FATURADO
-  PAGO
-  CANCELADO
+  // Canonical workflow states (Portuguese automotive terminology)
+  MARCACAO              // Booking created, awaiting reception
+  RECEPCAO_CONFIRMADA   // Reception confirmed with damage/km/fuel captured
+  ORCAMENTACAO          // In quotation queue
+  ORCAMENTO_ACEITE      // Customer accepted quotation
+  ORDEM_SERVICO         // Job card created, work authorized
+  TRABALHO_CONCLUIDO    // Work finished, awaiting invoice
+  FATURADO              // Invoice issued
+  PAGO                  // Payment received
+  CANCELADO             // Booking cancelled or no-show
 }
 
 enum ServiceType {
