@@ -1,10 +1,5 @@
 import { NextResponse } from 'next/server';
 import createPrisma from '@/lib/db';
-import {
-  createOrMergeJobFromQuotation,
-  type CreateOrMergeResult
-} from '@/lib/job-service';
-import { generateJobNumber } from '@/lib/quotation-invoice';
 
 export async function POST(
   req: Request,
@@ -28,9 +23,10 @@ export async function POST(
     const body = await req.json();
     const prisma = createPrisma();
 
-    // 1. Fetch quotation from database
+    // 1. Fetch quotation from database (with appointment relation)
     const quotation = await prisma.quotation.findUnique({
-      where: { id: quotationId }
+      where: { id: quotationId },
+      include: { appointment: true }
     });
 
     if (!quotation) {
@@ -52,84 +48,35 @@ export async function POST(
       );
     }
 
-    // 3. Generate job number
-    const jobCount = await prisma.job.count();
-    const jobNumber = generateJobNumber(jobCount);
-
-    // 4. Call job service to create or merge
-    const result: CreateOrMergeResult = await createOrMergeJobFromQuotation(
-      quotation.id,
-      {
-        quotationNumber: quotation.quotationNumber,
-        customerName: quotation.customerName,
-        customerId: quotation.customerId,
-        vehiclePlate: quotation.vehiclePlate,
-        vehicleMake: quotation.vehicleMake,
-        vehicleModel: quotation.vehicleModel,
-        items: Array.isArray(quotation.items) ? quotation.items : [],
-        subtotal: quotation.subtotal,
-        vatAmount: quotation.vatAmount,
-        total: quotation.total,
-        notes: quotation.notes || undefined
-      },
-      jobNumber,
-      prisma
-    );
-
-    // 5. Fetch the job to return complete details
-    const job = await prisma.job.findUnique({
-      where: { id: result.jobId }
+    // 3. Update quotation status to 'approved'
+    // NOTE: Job creation is now MANUAL ONLY via "Criar Ordem de Serviço" button
+    // Do not create jobs automatically on approval
+    const updatedQuotation = await prisma.quotation.update({
+      where: { id: quotationId },
+      data: { status: 'approved' }
     });
+
+    // 4. Update associated appointment status to ORCAMENTO_ACEITE if exists
+    if (quotation.appointment) {
+      await prisma.appointment.update({
+        where: { id: quotation.appointment.id },
+        data: { status: 'ORCAMENTO_ACEITE' }
+      });
+    }
 
     await prisma.$disconnect();
 
-    // 6. Build response based on action
-    if (result.action === 'created') {
-      return NextResponse.json(
-        {
-          action: 'created',
-          job: {
-            id: job?.id,
-            jobNumber: job?.jobNumber,
-            cardStatus: job?.cardStatus,
-            customerName: job?.customerName,
-            vehiclePlate: job?.vehiclePlate,
-            total: job?.total,
-            itemsCount: Array.isArray(job?.items) ? job.items.length : 0
-          },
-          quotationStatus: 'approved',
-          message: `Job card ${result.jobNumber} created successfully for ${result.numberPlate}`
-        },
-        { status: 201 }
-      );
-    } else {
-      return NextResponse.json(
-        {
-          action: 'merged',
-          job: {
-            id: job?.id,
-            jobNumber: job?.jobNumber,
-            cardStatus: job?.cardStatus,
-            customerName: job?.customerName,
-            vehiclePlate: job?.vehiclePlate,
-            total: job?.total,
-            itemsCount: Array.isArray(job?.items) ? job.items.length : 0
-          },
-          quotationStatus: 'merged',
-          existingJob: {
-            id: result.existingJobId,
-            jobNumber: result.existingJobNumber,
-            cardStatus: job?.cardStatus
-          },
-          mergeDetails: {
-            mergedItemsCount: result.mergedItemsCount,
-            newJobTotal: result.newTotal
-          },
-          message: `Items merged into existing job ${result.existingJobNumber} for ${result.numberPlate}`
-        },
-        { status: 200 }
-      );
-    }
+    // Return success - quotation approved, appointment status updated
+    // User must now manually click "Criar Ordem de Serviço" to create the job
+    return NextResponse.json(
+      {
+        ok: true,
+        quotationStatus: 'approved',
+        message: 'Quotation approved. Customer can now accept to proceed to job creation.',
+        appointmentStatus: 'ORCAMENTO_ACEITE'
+      },
+      { status: 200 }
+    );
   } catch (e) {
     const errorMsg = e instanceof Error ? e.message : String(e);
     console.error('Quotation approve error:', errorMsg);

@@ -92,52 +92,9 @@ export async function PATCH(
       updateData.completedAt = new Date();
     }
 
-    // Auto-create job on IN_PROGRESS if not already created
-    let jobId: number | null = null;
-    let jobNumber: string | null = null;
-
-    if (newStatus === 'IN_PROGRESS' && !appointment.jobCardId) {
-      try {
-        // Generate job number: JOB-YYYYMM-NNNN
-        const now = new Date();
-        const yearMonth = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
-        const lastJob = await prisma.job.findFirst({
-          where: {
-            jobNumber: { startsWith: `JOB-${yearMonth}` },
-          },
-          orderBy: { jobNumber: 'desc' },
-          select: { jobNumber: true },
-        });
-
-        const lastNum = lastJob ? parseInt(lastJob.jobNumber.split('-')[2], 10) : 0;
-        jobNumber = `JOB-${yearMonth}-${String(lastNum + 1).padStart(4, '0')}`;
-
-        // Create job
-        const job = await prisma.job.create({
-          data: {
-            jobNumber,
-            customerId: appointment.customerId,
-            customerName: appointment.customerName,
-            vehicleMake: appointment.vehicleMake,
-            vehicleModel: appointment.vehicleModel,
-            vehiclePlate: appointment.vehiclePlate,
-            startDate: new Date().toISOString().split('T')[0],
-            estimatedCompletionDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().split('T')[0],
-            assignedTechnicianId: appointment.assignedTechnicianId || undefined,
-            assignedTechnicianName: appointment.assignedTechnicianName || undefined,
-            serviceAdvisorId: appointment.serviceAdvisorId || undefined,
-            serviceAdvisorName: appointment.serviceAdvisorName || undefined,
-            notes: appointment.notes || undefined,
-          },
-        });
-
-        jobId = job.id;
-        updateData.jobCardId = job.id;
-      } catch (jobError) {
-        console.error('[API] Error creating job:', jobError);
-        // Log but don't fail the status update
-      }
-    }
+    // REMOVED: Automatic job creation
+    // Job creation must ONLY happen via explicit manual "Criar Ordem de Serviço" button
+    // See: /api/appointments/[id]/auto-job or /api/jobs POST endpoint
 
     // Update appointment
     const updated = await prisma.appointment.update({
@@ -149,12 +106,6 @@ export async function PATCH(
       status: newStatus,
       appointment: updated,
     };
-
-    if (jobId && jobNumber) {
-      response.jobId = jobId;
-      response.jobNumber = jobNumber;
-      response.message = `Job ${jobNumber} created automatically`;
-    }
 
     await prisma.$disconnect();
     return NextResponse.json(response);
