@@ -234,12 +234,6 @@ const mapServiceTypeToEnum = (serviceType: string | undefined): string => {
   return 'GENERAL_SERVICE';
 };
 
-// Normalize appointments for API: convert component status/serviceType to Prisma enum values
-const normalizeAppointmentForAPI = (apt: Appointment): any => ({
-  ...apt,
-  status: STATUS_TO_API[apt.status as keyof typeof STATUS_TO_API] || 'PENDING',
-  serviceType: mapServiceTypeToEnum(apt.serviceType),
-});
 
 // ── Props ──────────────────────────────────────────────────────────────────
 
@@ -598,19 +592,11 @@ export default function AppointmentBooking({
 
     setAppointments(prev => [apt, ...prev]);
     setShowNewAppointmentDialog(false);
-    setNewAppointment({ date: today(), time: '09:00', duration: 2, status: 'scheduled' });
+    setNewAppointment({ date: today(), time: '09:00', duration: 2, status: AppointmentStatus.MARCACAO });
     resetPicker();
   };
 
-  const updateAppointmentStatus = (id: number, status: Appointment['status']) => {
-    setAppointments(prev => prev.map(apt =>
-      apt.id === id ? { ...apt, status } : apt
-    ));
-  };
 
-  const handleConfirm = (apt: Appointment) => {
-    updateAppointmentStatus(apt.id, 'confirmed');
-  };
 
   const handleCheckIn = async (apt: Appointment) => {
     setCheckInApt(apt);
@@ -895,15 +881,10 @@ export default function AppointmentBooking({
       time: rebookTime,
       createdDate: today(),
     };
-    setAppointments(prev => [...prev, newApt]);
-    // Mark original as cancelled
-    updateAppointmentStatus(rebookApt.id, 'cancelled');
+    setAppointments(prev => [...prev.map(a => a.id === rebookApt.id ? { ...a, status: AppointmentStatus.CANCELADO } : a), newApt]);
     setShowRebookDialog(false);
   };
 
-  const handleNoShow = (id: number) => {
-    updateAppointmentStatus(id, 'no-show');
-  };
 
   const startInspection = (apt: Appointment) => {
     setInspectionApt(apt);
@@ -917,7 +898,6 @@ export default function AppointmentBooking({
       apt.id === inspectionApt.id
         ? {
             ...apt,
-            status: 'in-progress',
             walkAroundInspectionId: inspectionId,
           }
         : apt
@@ -940,9 +920,9 @@ export default function AppointmentBooking({
       // Skip appointments with walk-around inspections (they're preliminary)
       if (apt.walkAroundInspectionId) return false;
 
-      // Show past appointments, OR completed/in-progress/no-show appointments regardless of date
+      // Show past appointments, OR completed/in-service appointments regardless of date
       const isPastApt = apt.date < todayStr;
-      const isCompletedWork = ['completed', 'in-progress', 'no-show', 'cancelled'].includes(apt.status);
+      const isCompletedWork = [AppointmentStatus.ORDEM_SERVICO, AppointmentStatus.TRABALHO_CONCLUIDO, AppointmentStatus.FATURADO, AppointmentStatus.PAGO, AppointmentStatus.CANCELADO].includes(apt.status);
       if (!isPastApt && !isCompletedWork) return false;
 
       if (dateFrom && apt.date < dateFrom) return false;
@@ -1050,7 +1030,7 @@ export default function AppointmentBooking({
     const isNew = !jobCards[activeJobApt.id];
     setJobCards(prev => ({ ...prev, [activeJobApt.id]: editingJob }));
     setAppointments(prev => prev.map(apt =>
-      apt.id === activeJobApt.id ? { ...apt, jobCardId: editingJob.id, status: 'in-progress' } : apt
+      apt.id === activeJobApt.id ? { ...apt, jobCardId: editingJob.id } : apt
     ));
     if (isNew && onVehicleInService) {
       const vehicle = vehicles.find(v => v.plate === activeJobApt.vehiclePlate);
@@ -1081,7 +1061,7 @@ export default function AppointmentBooking({
     const saved = { ...editingJob, status: 'completed' as const };
     setJobCards(prev => ({ ...prev, [activeJobApt.id]: saved }));
     setAppointments(prev => prev.map(apt =>
-      apt.id === activeJobApt.id ? { ...apt, jobCardId: saved.id, status: 'completed' } : apt
+      apt.id === activeJobApt.id ? { ...apt, jobCardId: saved.id } : apt
     ));
     const invoiceNum = generateInvoiceNumber(Object.keys(jobCards).length);
     const invoice = convertJobToInvoice(saved, invoiceNum);
@@ -1416,7 +1396,7 @@ export default function AppointmentBooking({
                   </div>
                 </div>
                 <CardDescription className="mt-2">
-                  Pending: {statusCounts.pending} | Confirmed: {statusCounts.confirmed} | In Progress: {statusCounts.inProgress}
+                  Pending: {statusCounts.pending} | Quotation: {statusCounts.quotation} | In Service: {statusCounts.inService}
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -1752,7 +1732,7 @@ export default function AppointmentBooking({
                               Pagamento
                             </Button>
                           )}
-                          {(apt.status === 'in-progress' || apt.status === 'completed') && (
+                          {([AppointmentStatus.ORDEM_SERVICO, AppointmentStatus.TRABALHO_CONCLUIDO, AppointmentStatus.FATURADO, AppointmentStatus.PAGO].includes(apt.status)) && (
                             <Button
                               size="sm"
                               variant="outline"
@@ -1985,26 +1965,23 @@ export default function AppointmentBooking({
                         </div>
                       </div>
                       <div className="flex flex-col gap-2 shrink-0">
-                        {(apt.status === 'scheduled' || apt.status === 'confirmed' || apt.status === 'MARCACAO') && (
+                        {(apt.status === AppointmentStatus.MARCACAO) && (
                           <>
-                            {apt.status === 'scheduled' && (
-                              <Button onClick={() => handleConfirm(apt)} size="sm" className="bg-indigo-600 hover:bg-indigo-700 text-white">
-                                <CheckCircle className="h-4 w-4 mr-1" />Confirm
-                              </Button>
-                            )}
-                            {apt.status !== 'scheduled' && (
-                              <Button onClick={() => {
-                                setDefectMarkingApt(apt);
-                                setShowDefectMarking(true);
-                              }} size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white">
-                                <CheckCircle className="h-4 w-4 mr-1" />Confirmar Recepção
-                              </Button>
-                            )}
+                            <Button onClick={() => {
+                              setDefectMarkingApt(apt);
+                              setShowDefectMarking(true);
+                            }} size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white">
+                              <CheckCircle className="h-4 w-4 mr-1" />Confirmar Recepção
+                            </Button>
                             <Button onClick={() => handleRebook(apt)} size="sm" variant="outline" className="text-blue-600 border-blue-200 hover:bg-blue-50">
                               <Calendar className="h-4 w-4 mr-1" />Rebook
                             </Button>
-                            <Button onClick={() => handleNoShow(apt.id)} size="sm" variant="outline" className="text-red-600 border-red-200 hover:bg-red-50">
-                              <XCircle className="h-4 w-4 mr-1" />No Show
+                            <Button onClick={() => {
+                              if (confirm(`Confirma o cancelamento da marcação?`)) {
+                                setAppointments(prev => prev.map(a => a.id === apt.id ? { ...a, status: AppointmentStatus.CANCELADO } : a));
+                              }
+                            }} size="sm" variant="outline" className="text-red-600 border-red-200 hover:bg-red-50">
+                              <XCircle className="h-4 w-4 mr-1" />Cancelar
                             </Button>
                           </>
                         )}
