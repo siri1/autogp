@@ -16,7 +16,7 @@ import { AppointmentStatus, ValidTransitions } from '@/lib/constants/appointment
  */
 
 interface ReceptionPayload {
-  damageMarkers: Array<{ zone: string; defectType: string; severity: string; notes?: string }>;
+  damageMarkers: Array<{ id?: string; zone: string; type: 'scratch' | 'dent' | 'crack' | 'break' | 'dent-deep' | 'scratch-deep' | 'discoloration' | 'other'; severity: string; notes?: string }>;
   fuelLevelOnArrival: 'E' | '1/4' | '1/2' | '3/4' | 'F';
   kilometragemEntrada: number;
 }
