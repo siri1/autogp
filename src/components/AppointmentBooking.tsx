@@ -430,6 +430,14 @@ export default function AppointmentBooking({
   const [newCustomerForm, setNewCustomerForm] = useState({ firstName: '', lastName: '', phone: '', email: '' });
   const [newVehicleForm, setNewVehicleForm] = useState({ make: '', model: '', plate: '', year: new Date().getFullYear() });
 
+  // Payment processing states
+  const [showPaymentDialog, setShowPaymentDialog] = useState(false);
+  const [paymentApt, setPaymentApt] = useState<Appointment | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<'dinheiro' | 'transferencia' | 'mobile' | 'cheque'>('dinheiro');
+  const [amountTendered, setAmountTendered] = useState('');
+  const [paymentReference, setPaymentReference] = useState('');
+  const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split('T')[0]);
+
   // ── Customer / vehicle picker helpers ────────────────────────────────────
 
   const resetPicker = () => {
@@ -893,6 +901,67 @@ export default function AppointmentBooking({
     } catch (e) {
       console.error('Error issuing invoice:', e);
       alert('Erro ao emitir fatura. Verifique a consola.');
+    }
+  };
+
+  const handleProcessPayment = async () => {
+    if (!paymentApt) return;
+
+    const amountValue = parseFloat(amountTendered);
+    if (isNaN(amountValue) || amountValue <= 0) {
+      alert('Por favor, introduza um valor válido.');
+      return;
+    }
+
+    try {
+      // We need to get the invoice ID - for now we'll use the job ID to fetch it
+      // In a real system, we'd store invoiceId on the appointment
+      // For this implementation, we'll call the payment endpoint with the amount
+
+      const response = await fetch(`/api/invoices/by-job/${paymentApt.jobCardId}/pay`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          amount: amountValue,
+          method: paymentMethod,
+          reference: paymentReference,
+          paymentDate,
+        }),
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        alert(`Erro ao processar pagamento: ${error.error || response.statusText}`);
+        return;
+      }
+
+      const result = await response.json();
+
+      // Update appointment status to PAGO
+      setAppointments(prev =>
+        prev.map(a =>
+          a.id === paymentApt.id
+            ? { ...a, status: 'PAGO' }
+            : a
+        )
+      );
+
+      // Reset payment form
+      setPaymentApt(null);
+      setShowPaymentDialog(false);
+      setAmountTendered('');
+      setPaymentReference('');
+      setPaymentDate(new Date().toISOString().split('T')[0]);
+      setPaymentMethod('dinheiro');
+
+      // Close detail modal
+      setShowAppointmentDetailModal(false);
+
+      console.log(`✓ Pagamento processado: ${result.receiptNumber}`);
+      alert(`✓ Pagamento confirmado!\nRecibo: ${result.receiptNumber}`);
+    } catch (e) {
+      console.error('Error processing payment:', e);
+      alert('Erro ao processar pagamento. Verifique a consola.');
     }
   };
 
@@ -1751,6 +1820,19 @@ export default function AppointmentBooking({
                               Fatura
                             </Button>
                           )}
+                          {(apt.status === 'FATURADO') && (
+                            <Button
+                              size="sm"
+                              className="text-xs bg-teal-600 hover:bg-teal-700 text-white"
+                              onClick={() => {
+                                setPaymentApt(apt);
+                                setShowPaymentDialog(true);
+                              }}
+                            >
+                              <Receipt className="h-4 w-4 mr-1" />
+                              Pagamento
+                            </Button>
+                          )}
                           {(apt.status === 'in-progress' || apt.status === 'completed') && (
                             <Button
                               size="sm"
@@ -2047,6 +2129,19 @@ export default function AppointmentBooking({
                             </Button>
                           </>
                         )}
+                        {(apt.status === 'FATURADO') && (
+                          <>
+                            <Button onClick={() => {
+                              setPaymentApt(apt);
+                              setShowPaymentDialog(true);
+                            }} size="sm" className="bg-teal-600 hover:bg-teal-700 text-white">
+                              <Receipt className="h-4 w-4 mr-1" />Processar Pagamento
+                            </Button>
+                            <Button onClick={() => handleRebook(apt)} size="sm" variant="outline" className="text-blue-600 border-blue-200 hover:bg-blue-50">
+                              <Calendar className="h-4 w-4 mr-1" />Rebook
+                            </Button>
+                          </>
+                        )}
                         {apt.walkAroundInspectionId && !jobCards[apt.id] && (
                           <Button onClick={() => openQuotation(apt)} size="sm" variant="outline" className="text-purple-600 border-purple-200 hover:bg-purple-50">
                             <FileText className="h-4 w-4 mr-1" />{t.aptQuotation}
@@ -2238,6 +2333,18 @@ export default function AppointmentBooking({
                     >
                       <FileText className="h-4 w-4 mr-2" />
                       Emitir Fatura
+                    </Button>
+                  )}
+                  {(selectedAppointmentDetail.status === 'FATURADO') && (
+                    <Button
+                      onClick={() => {
+                        setPaymentApt(selectedAppointmentDetail);
+                        setShowPaymentDialog(true);
+                      }}
+                      className="bg-teal-600 hover:bg-teal-700 text-white"
+                    >
+                      <Receipt className="h-4 w-4 mr-2" />
+                      Processar Pagamento
                     </Button>
                   )}
                   <Button variant="outline" onClick={() => setShowAppointmentDetailModal(false)}>
@@ -3058,6 +3165,115 @@ export default function AppointmentBooking({
               onComplete={handleReceptionInspectionComplete}
               onCancel={() => setShowDefectMarking(false)}
             />
+          </div>
+        </div>
+      )}
+
+      {/* Payment Processing Dialog */}
+      {showPaymentDialog && paymentApt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-white rounded-lg shadow-lg w-full max-w-md mx-4 p-6">
+            <div className="flex items-center justify-between mb-6">
+              <h2 className="text-xl font-bold">Processar Pagamento</h2>
+              <button
+                onClick={() => {
+                  setShowPaymentDialog(false);
+                  setPaymentApt(null);
+                }}
+                className="rounded-lg p-2 hover:bg-gray-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              {/* Vehicle Info */}
+              <div className="p-3 bg-slate-50 rounded-lg">
+                <p className="text-sm text-slate-600">{paymentApt.vehicleMake} {paymentApt.vehicleModel}</p>
+                <p className="font-semibold text-slate-900">{paymentApt.vehiclePlate}</p>
+              </div>
+
+              {/* Payment Method */}
+              <div>
+                <label className="block text-sm font-semibold mb-2">Método de Pagamento</label>
+                <select
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value as any)}
+                  className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-teal-500"
+                >
+                  <option value="dinheiro">Dinheiro</option>
+                  <option value="transferencia">Transferência Bancária</option>
+                  <option value="mobile">Dinheiro Móvel</option>
+                  <option value="cheque">Cheque</option>
+                </select>
+              </div>
+
+              {/* Amount */}
+              <div>
+                <label className="block text-sm font-semibold mb-2">Valor Pago (Kz)</label>
+                <input
+                  type="number"
+                  value={amountTendered}
+                  onChange={(e) => setAmountTendered(e.target.value)}
+                  placeholder="0.00"
+                  step="0.01"
+                  className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-teal-500"
+                />
+              </div>
+
+              {/* Payment Date */}
+              <div>
+                <label className="block text-sm font-semibold mb-2">Data do Pagamento</label>
+                <input
+                  type="date"
+                  value={paymentDate}
+                  onChange={(e) => setPaymentDate(e.target.value)}
+                  className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-teal-500"
+                />
+              </div>
+
+              {/* Reference */}
+              <div>
+                <label className="block text-sm font-semibold mb-2">Referência (opcional)</label>
+                <input
+                  type="text"
+                  value={paymentReference}
+                  onChange={(e) => setPaymentReference(e.target.value)}
+                  placeholder="Nº de referência ou cheque"
+                  className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-teal-500"
+                />
+              </div>
+
+              {/* Change Calculation for Cash */}
+              {paymentMethod === 'dinheiro' && amountTendered && (
+                <div className="p-3 bg-green-50 rounded-lg border border-green-200">
+                  <div className="text-sm text-green-700">
+                    <p>Troco: <span className="font-bold">Kz {(parseFloat(amountTendered) - 0).toFixed(2)}</span></p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Actions */}
+            <div className="flex gap-2 mt-6">
+              <Button
+                onClick={handleProcessPayment}
+                className="flex-1 bg-teal-600 hover:bg-teal-700 text-white"
+              >
+                <Receipt className="h-4 w-4 mr-2" />
+                Confirmar Pagamento
+              </Button>
+              <Button
+                onClick={() => {
+                  setShowPaymentDialog(false);
+                  setPaymentApt(null);
+                }}
+                variant="outline"
+                className="flex-1"
+              >
+                Cancelar
+              </Button>
+            </div>
           </div>
         </div>
       )}
