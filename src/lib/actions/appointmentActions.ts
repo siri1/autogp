@@ -424,10 +424,11 @@ export async function registarPagamento(
 
     // Create Payment in transaction
     const payment = await prisma.$transaction(async (tx) => {
+      const invoiceId = appointment.jobCard!.invoiceId!;
       const payment = await tx.payment.create({
         data: {
           paymentNumber: `PAY-${Date.now()}-${appointmentId}`,
-          invoiceId: appointment.jobCard!.invoiceId,
+          invoiceId: invoiceId,
           customerId: appointment.id, // Note: This should be customerId, not appointmentId
           amount: amount.toString(), // Store as Decimal string
           paymentDate: new Date(),
@@ -439,7 +440,7 @@ export async function registarPagamento(
 
       // Update invoice status
       await tx.invoice.update({
-        where: { id: appointment.jobCard!.invoiceId },
+        where: { id: invoiceId },
         data: {
           status: 'PAID',
           paidAt: new Date(),

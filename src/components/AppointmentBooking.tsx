@@ -493,20 +493,26 @@ export default function AppointmentBooking({
   // ── Status badge ──────────────────────────────────────────────────────────
 
   const getStatusBadge = (status: Appointment['status']) => {
-    const configs: Record<string, { bg: string; text: string; Icon: any }> = {
-      scheduled:   { bg: 'bg-blue-100',    text: 'text-blue-800',    Icon: Clock },
-      confirmed:   { bg: 'bg-indigo-100',  text: 'text-indigo-800',  Icon: CheckCircle },
-      'checked-in': { bg: 'bg-yellow-100', text: 'text-yellow-800', Icon: AlertCircle },
-      'in-progress': { bg: 'bg-orange-100',  text: 'text-orange-800',  Icon: AlertCircle },
-      completed:   { bg: 'bg-emerald-100', text: 'text-emerald-800', Icon: CheckCircle },
-      'no-show':   { bg: 'bg-gray-100',    text: 'text-gray-800',    Icon: XCircle },
-      cancelled:   { bg: 'bg-red-100',     text: 'text-red-800',     Icon: XCircle },
+    // Map each status to its icon
+    const statusIcons: Record<AppointmentStatusType, React.ComponentType<any>> = {
+      [AppointmentStatus.MARCACAO]: Clock,
+      [AppointmentStatus.RECEPCAO_CONFIRMADA]: CheckCircle,
+      [AppointmentStatus.ORCAMENTACAO]: FileText,
+      [AppointmentStatus.ORCAMENTO_ACEITE]: CheckCircle,
+      [AppointmentStatus.ORDEM_SERVICO]: Wrench,
+      [AppointmentStatus.TRABALHO_CONCLUIDO]: CheckCircle,
+      [AppointmentStatus.FATURADO]: Receipt,
+      [AppointmentStatus.PAGO]: CheckCircle,
+      [AppointmentStatus.CANCELADO]: XCircle,
     };
-    const cfg = configs[status];
-    const Icon = cfg.Icon;
+
+    const colorClass = StatusColors[status];
+    const Icon = statusIcons[status] || AlertCircle;
+    const label = StatusLabels[status] || status;
+
     return (
-      <Badge className={`${cfg.bg} ${cfg.text}`}>
-        <Icon className="h-3 w-3 mr-1" />{status}
+      <Badge className={colorClass}>
+        <Icon className="h-3 w-3 mr-1" />{label}
       </Badge>
     );
   };
@@ -922,7 +928,7 @@ export default function AppointmentBooking({
 
       // Show past appointments, OR completed/in-service appointments regardless of date
       const isPastApt = apt.date < todayStr;
-      const isCompletedWork = [AppointmentStatus.ORDEM_SERVICO, AppointmentStatus.TRABALHO_CONCLUIDO, AppointmentStatus.FATURADO, AppointmentStatus.PAGO, AppointmentStatus.CANCELADO].includes(apt.status);
+      const isCompletedWork = [AppointmentStatus.ORDEM_SERVICO, AppointmentStatus.TRABALHO_CONCLUIDO, AppointmentStatus.FATURADO, AppointmentStatus.PAGO, AppointmentStatus.CANCELADO].includes(apt.status as any);
       if (!isPastApt && !isCompletedWork) return false;
 
       if (dateFrom && apt.date < dateFrom) return false;
@@ -1272,8 +1278,8 @@ export default function AppointmentBooking({
     const counts = { pending: 0, quotation: 0, inService: 0 };
     appointments.forEach(apt => {
       if (apt.status === AppointmentStatus.MARCACAO) counts.pending++;
-      else if ([AppointmentStatus.ORCAMENTACAO, AppointmentStatus.ORCAMENTO_ACEITE].includes(apt.status)) counts.quotation++;
-      else if ([AppointmentStatus.ORDEM_SERVICO, AppointmentStatus.TRABALHO_CONCLUIDO].includes(apt.status)) counts.inService++;
+      else if ([AppointmentStatus.ORCAMENTACAO, AppointmentStatus.ORCAMENTO_ACEITE].includes(apt.status as any)) counts.quotation++;
+      else if ([AppointmentStatus.ORDEM_SERVICO, AppointmentStatus.TRABALHO_CONCLUIDO].includes(apt.status as any)) counts.inService++;
     });
     return counts;
   };
@@ -1732,7 +1738,7 @@ export default function AppointmentBooking({
                               Pagamento
                             </Button>
                           )}
-                          {([AppointmentStatus.ORDEM_SERVICO, AppointmentStatus.TRABALHO_CONCLUIDO, AppointmentStatus.FATURADO, AppointmentStatus.PAGO].includes(apt.status)) && (
+                          {([AppointmentStatus.ORDEM_SERVICO, AppointmentStatus.TRABALHO_CONCLUIDO, AppointmentStatus.FATURADO, AppointmentStatus.PAGO].includes(apt.status as any)) && (
                             <Button
                               size="sm"
                               variant="outline"
@@ -2210,7 +2216,7 @@ export default function AppointmentBooking({
                   Vehicle Reception
                 </Button>
                 <div className="flex gap-2">
-                  {(selectedAppointmentDetail.status === AppointmentStatus.RECEPCAO_CONFIRMADA || selectedAppointmentDetail.status === 'confirmed') && (
+                  {selectedAppointmentDetail.status === AppointmentStatus.RECEPCAO_CONFIRMADA && (
                     <Button
                       onClick={() => handleCompleteReception(selectedAppointmentDetail)}
                       className="bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60 disabled:cursor-not-allowed"
@@ -2271,7 +2277,7 @@ export default function AppointmentBooking({
                   <Button variant="outline" onClick={() => setShowAppointmentDetailModal(false)}>
                     Close
                   </Button>
-                  {selectedAppointmentDetail.status === 'in-progress' && !selectedAppointmentDetail.jobCardId && (
+                  {selectedAppointmentDetail.status === AppointmentStatus.ORDEM_SERVICO && !selectedAppointmentDetail.jobCardId && (
                     <Button
                       onClick={() => {
                         setActiveJobApt(selectedAppointmentDetail);

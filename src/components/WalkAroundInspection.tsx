@@ -3,6 +3,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { generateSafeId } from '@/lib/id-utils';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { AppointmentStatus } from '@/lib/constants/appointmentStatus';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -543,7 +544,7 @@ export default function WalkAroundInspection({
   const [pickedAppointment, setPickedAppointment] = useState<Appointment | null>(initialAppointment || null);
   const todayAppointments = (appointments ?? []).filter(apt =>
     apt.date === today &&
-    apt.status === 'scheduled' &&
+    apt.status === AppointmentStatus.MARCACAO &&
     !apt.walkAroundInspectionId
   );
 
@@ -654,7 +655,7 @@ export default function WalkAroundInspection({
     if (pickedAppointment && onAppointmentsChange && appointments && status === 'completed') {
       onAppointmentsChange(appointments.map(a =>
         a.id === pickedAppointment.id
-          ? { ...a, walkAroundInspectionId: inspection.id, status: 'in-progress' }
+          ? { ...a, walkAroundInspectionId: inspection.id, status: AppointmentStatus.ORDEM_SERVICO }
           : a
       ));
     }
@@ -804,7 +805,7 @@ export default function WalkAroundInspection({
       onAppointmentsChange(appointments.map(a =>
         a.id === appointment.id ? {
           ...a,
-          status: 'in-progress',
+          status: AppointmentStatus.ORDEM_SERVICO,
           walkAroundInspectionId: inspection.id,
         } : a
       ));
