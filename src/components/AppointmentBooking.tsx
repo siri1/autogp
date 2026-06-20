@@ -3,6 +3,8 @@
 import React, { useState, useEffect } from 'react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useTechnicians, useServiceAdvisors } from '@/hooks/useUsers';
+import { AppointmentStatus, AppointmentStatusType, StatusLabels, StatusColors, ModuleQueues } from '@/lib/constants/appointmentStatus';
+import { confirmarRecepcao, aceitarOrcamento, criarOrdemServico, terminarTrabalho, emitirFatura, registarPagamento } from '@/lib/actions/appointmentActions';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -86,7 +88,7 @@ export interface Appointment {
   assignedTechnicianName?: string;
   serviceAdvisorId?: number;
   serviceAdvisorName?: string;
-  status: 'scheduled' | 'confirmed' | 'checked-in' | 'in-progress' | 'completed' | 'no-show' | 'cancelled' | 'MARCACAO' | 'RECEPCAO_CONFIRMADA' | 'RECEPCAO_CONCLUIDA' | 'ORCAMENTACAO' | 'ORCAMENTO_ACEITE' | 'ORDEM_SERVICO' | 'TRABALHO_CONCLUIDO' | 'FATURADO' | 'PAGO' | 'CANCELADO';
+  status: AppointmentStatusType;
   bayNumber?: number;
   estimatedCost?: number;
   notes?: string;
@@ -100,30 +102,6 @@ export interface Appointment {
   damageMarkers?: DamageMarker[];
 }
 
-// ── Status Enum Mapping ────────────────────────────────────────────────────
-// Reverse mapping: convert database enum values back to UI string values
-// Database enum → UI string (reverse of STATUS_TO_API)
-const STATUS_ENUM_TO_UI: Record<string, Appointment['status']> = {
-  'PENDING': 'scheduled',
-  'CONFIRMED': 'confirmed',
-  'IN_PROGRESS': 'in-progress',
-  'COMPLETED': 'completed',
-  'CANCELLED': 'cancelled',
-  'NO_SHOW': 'no-show',
-  // Passthrough for values already in UI format
-  'scheduled': 'scheduled',
-  'confirmed': 'confirmed',
-  'checked-in': 'checked-in',
-  'in-progress': 'in-progress',
-  'completed': 'completed',
-  'no-show': 'no-show',
-  'cancelled': 'cancelled',
-};
-
-// Convert database enum status to UI string status
-const normalizeStatus = (status: any): Appointment['status'] => {
-  return STATUS_ENUM_TO_UI[status] || 'scheduled';
-};
 
 // ── Sample data ────────────────────────────────────────────────────────────
 
@@ -144,7 +122,7 @@ export const SAMPLE_APPOINTMENTS: Appointment[] = [
     serviceType: 'GENERAL_SERVICE',
     description: 'Regular maintenance - oil change and full vehicle inspection',
     assignedTechnicianName: 'Mike Rodriguez',
-    status: 'scheduled',
+    status: AppointmentStatus.MARCACAO,
     bayNumber: 2,
     estimatedCost: 35000,
     createdDate: '2026-03-18',
@@ -165,7 +143,7 @@ export const SAMPLE_APPOINTMENTS: Appointment[] = [
     serviceType: 'REPAIR',
     description: 'Brake pads replacement and brake fluid change',
     assignedTechnicianName: 'Sarah Chen',
-    status: 'scheduled',
+    status: AppointmentStatus.MARCACAO,
     bayNumber: 1,
     estimatedCost: 85000,
     createdDate: '2026-03-20',
@@ -184,7 +162,7 @@ export const SAMPLE_APPOINTMENTS: Appointment[] = [
     vehiclePlate: 'LD-89-01-EF',
     serviceType: 'INSPECTION',
     description: 'Check engine light diagnostics',
-    status: 'scheduled',
+    status: AppointmentStatus.MARCACAO,
     bayNumber: 3,
     estimatedCost: 25000,
     createdDate: '2026-03-20',
@@ -210,17 +188,6 @@ const TIME_SLOTS = [
   '08:00', '09:00', '10:00', '11:00', '12:00',
   '13:00', '14:00', '15:00', '16:00', '17:00',
 ];
-
-// Status mapping: component internal values → Prisma enum values
-const STATUS_TO_API = {
-  'scheduled': 'PENDING',
-  'confirmed': 'CONFIRMED',
-  'checked-in': 'IN_PROGRESS',
-  'in-progress': 'IN_PROGRESS',
-  'completed': 'COMPLETED',
-  'no-show': 'NO_SHOW',
-  'cancelled': 'CANCELLED',
-} as const;
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -320,20 +287,12 @@ export default function AppointmentBooking({
 
   const [internalAppointments, setInternalAppointments] = useState<Appointment[]>(SAMPLE_APPOINTMENTS);
 
-  // Normalize external appointments when they come from parent (convert database enum to UI strings)
-  const normalizedExternalAppointments = externalAppointments?.map(apt => ({
-    ...apt,
-    status: normalizeStatus(apt.status as string) as Appointment['status'],
-  }));
-
-  const appointments = normalizedExternalAppointments ?? internalAppointments;
+  const appointments = externalAppointments ?? internalAppointments;
 
   const setAppointments = (updater: (prev: Appointment[]) => Appointment[]) => {
     const next = updater(appointments);
     if (!externalAppointments) setInternalAppointments(next);
-    // Normalize appointments before sending to parent (convert component status/serviceType to API enums)
-    const normalizedAppointments = next.map(normalizeAppointmentForAPI);
-    onAppointmentsChange?.(normalizedAppointments);
+    onAppointmentsChange?.(next);
   };
 
   // Main tab view: calendar, list, today, history
@@ -419,7 +378,7 @@ export default function AppointmentBooking({
   const [receptionApt, setReceptionApt] = useState<Appointment | null>(null);
 
   const [newAppointment, setNewAppointment] = useState<Partial<Appointment>>({
-    date: today(), time: '09:00', duration: 2, status: 'scheduled',
+    date: today(), time: '09:00', duration: 2, status: AppointmentStatus.MARCACAO,
   });
 
   // Customer / vehicle picker state
@@ -583,7 +542,7 @@ export default function AppointmentBooking({
       description: newAppointment.description!,
       assignedTechnicianId: newAppointment.assignedTechnicianId,
       assignedTechnicianName: newAppointment.assignedTechnicianName,
-      status: 'scheduled',
+      status: AppointmentStatus.MARCACAO,
       estimatedCost: newAppointment.estimatedCost,
       bayNumber: newAppointment.bayNumber,
       notes: newAppointment.notes,
@@ -687,42 +646,24 @@ export default function AppointmentBooking({
     fuelLevel: string;
   }) => {
     if (!defectMarkingApt) {
-      console.error('No appointment selected for reception');
       alert('Erro: Nenhuma marcação selecionada.');
       return;
     }
 
-    console.log(`[Reception] Starting reception for appointment ${defectMarkingApt.id}`, { mileage: data.mileageOnArrival, fuel: data.fuelLevel, damages: data.damageMarkers.length });
-
     try {
-      // Save combined reception data to appointment via API
-      console.log(`[Reception] Sending PATCH to /api/appointments/${defectMarkingApt.id}/reception`);
-      const response = await fetch(`/api/appointments/${defectMarkingApt.id}/reception`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          mileageOnArrival: data.mileageOnArrival,
-          fuelLevel: data.fuelLevel,
-          damageMarkers: data.damageMarkers,
-          status: 'RECEPCAO_CONFIRMADA',
-          receptionCompletedAt: new Date().toISOString(),
-        }),
+      // Call server action: atomic transition MARCACAO → ORCAMENTACAO
+      const result = await confirmarRecepcao(defectMarkingApt.id, {
+        damageMarkers: data.damageMarkers,
+        fuelLevelOnArrival: data.fuelLevel as 'E' | '1/4' | '1/2' | '3/4' | 'F',
+        kilometragemEntrada: data.mileageOnArrival,
       });
 
-      console.log(`[Reception] API response status: ${response.status} ${response.statusText}`);
-
-      if (!response.ok) {
-        const errorData = await response.json();
-        console.error('Failed to save reception data:', response.statusText, errorData);
-        alert(`Erro ao guardar dados: ${errorData.error || response.statusText}`);
+      if (!result.success) {
+        alert(`Erro ao confirmar recepção: ${result.message}`);
         return;
       }
 
-      const responseData = await response.json();
-      console.log(`[Reception] API success response:`, responseData);
-
-      // Update local state
-      console.log(`[Reception] Updating appointment status to RECEPCAO_CONFIRMADA`);
+      // Update local state: vehicle moves directly to ORCAMENTACAO
       setAppointments(prev =>
         prev.map(apt =>
           apt.id === defectMarkingApt.id
@@ -731,24 +672,17 @@ export default function AppointmentBooking({
                 mileageOnArrival: data.mileageOnArrival,
                 fuelLevel: data.fuelLevel,
                 damageMarkers: data.damageMarkers as any,
-                status: 'RECEPCAO_CONFIRMADA',
+                status: AppointmentStatus.ORCAMENTACAO,
               }
             : apt
         )
       );
 
-      // Close modal
-      console.log(`[Reception] Closing modal`);
       setShowDefectMarking(false);
       setDefectMarkingApt(null);
-
-      // Show success message to user
-      console.log(`[Reception] Showing success alert`);
       alert('✓ Recepção confirmada.\nViatura pronta para orçamentação.');
     } catch (e) {
-      console.error('Error saving reception data:', e);
       const errorMessage = e instanceof Error ? e.message : String(e);
-      console.error('Error details:', errorMessage);
       alert(`Erro ao confirmar recepção:\n${errorMessage}`);
     }
   };
@@ -766,7 +700,7 @@ export default function AppointmentBooking({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          status: 'ORCAMENTACAO',
+          status: AppointmentStatus.ORCAMENTACAO,
         }),
       });
 
@@ -782,7 +716,7 @@ export default function AppointmentBooking({
       setAppointments(prev =>
         prev.map(a =>
           a.id === apt.id
-            ? { ...a, status: 'ORCAMENTACAO' }
+            ? { ...a, status: AppointmentStatus.ORCAMENTACAO }
             : a
         )
       );
@@ -807,35 +741,28 @@ export default function AppointmentBooking({
     }
 
     try {
-      // Call the auto-job endpoint to create a job from this appointment
-      const response = await fetch(`/api/appointments/${apt.id}/auto-job`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-      });
+      // Call server action to create job and transition to ORDEM_SERVICO
+      const result = await criarOrdemServico(apt.id);
 
-      if (!response.ok) {
-        console.error('Failed to create job:', response.statusText);
+      if (!result.success) {
+        alert(`Erro ao criar ordem de serviço: ${result.message}`);
         return;
       }
-
-      const result = await response.json();
 
       // Update appointment status to ORDEM_SERVICO
       setAppointments(prev =>
         prev.map(a =>
           a.id === apt.id
-            ? { ...a, status: 'ORDEM_SERVICO', jobCardId: result.jobId }
+            ? { ...a, status: AppointmentStatus.ORDEM_SERVICO, jobCardId: result.jobId }
             : a
         )
       );
 
-      // Close detail modal
       setShowAppointmentDetailModal(false);
-
-      // Show success toast
-      console.log(`✓ Ordem de Serviço ${result.jobNumber} criada com sucesso.`);
+      alert(`✓ Ordem de Serviço ${result.jobId} criada com sucesso.`);
     } catch (e) {
-      console.error('Error creating job:', e);
+      const errorMessage = e instanceof Error ? e.message : String(e);
+      alert(`Erro ao criar ordem de serviço: ${errorMessage}`);
     }
   };
 
@@ -845,22 +772,11 @@ export default function AppointmentBooking({
     }
 
     try {
-      // Get the job ID from the appointment
-      if (!apt.jobCardId) {
-        alert('Erro: Nenhuma ordem de serviço associada a esta marcação.');
-        return;
-      }
+      // Call server action to complete work
+      const result = await terminarTrabalho(apt.id);
 
-      // Update appointment status to TRABALHO_CONCLUIDO
-      const response = await fetch(`/api/appointments/${apt.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'TRABALHO_CONCLUIDO' }),
-      });
-
-      if (!response.ok) {
-        console.error('Failed to complete work:', response.statusText);
-        alert('Erro ao encerrar o trabalho.');
+      if (!result.success) {
+        alert(`Erro ao encerrar o trabalho: ${result.message}`);
         return;
       }
 
@@ -868,18 +784,16 @@ export default function AppointmentBooking({
       setAppointments(prev =>
         prev.map(a =>
           a.id === apt.id
-            ? { ...a, status: 'TRABALHO_CONCLUIDO' }
+            ? { ...a, status: AppointmentStatus.TRABALHO_CONCLUIDO }
             : a
         )
       );
 
-      // Close detail modal
       setShowAppointmentDetailModal(false);
-
-      console.log(`✓ Trabalho encerrado para ${apt.vehiclePlate}.`);
+      alert('✓ Trabalho encerrado. Pronto para faturar.');
     } catch (e) {
-      console.error('Error terminating work:', e);
-      alert('Erro ao encerrar o trabalho. Verifique a consola.');
+      const errorMessage = e instanceof Error ? e.message : String(e);
+      alert(`Erro ao encerrar o trabalho: ${errorMessage}`);
     }
   };
 
@@ -889,57 +803,28 @@ export default function AppointmentBooking({
     }
 
     try {
-      // Get the job ID from the appointment
-      if (!apt.jobCardId) {
-        alert('Erro: Nenhuma ordem de serviço associada a esta marcação.');
+      // Call server action to create invoice and transition to FATURADO
+      const result = await emitirFatura(apt.id);
+
+      if (!result.success) {
+        alert(`Erro ao emitir fatura: ${result.message}`);
         return;
       }
-
-      // Call job status endpoint to create/finalize invoice
-      const response = await fetch(`/api/jobs/${apt.jobCardId}/status`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          status: 'completed',
-          customerName: apt.customerName,
-          customerPhone: apt.customerPhone,
-          vehicleMake: apt.vehicleMake,
-          vehicleModel: apt.vehicleModel,
-          vehiclePlate: apt.vehiclePlate,
-          serviceType: apt.serviceType,
-          items: [],
-          subtotal: 0,
-          vatAmount: 0,
-          total: 0,
-        }),
-      });
-
-      if (!response.ok) {
-        console.error('Failed to issue invoice:', response.statusText);
-        const error = await response.json();
-        alert(`Erro ao emitir fatura: ${error.error || response.statusText}`);
-        return;
-      }
-
-      const result = await response.json();
 
       // Update appointment status to FATURADO
       setAppointments(prev =>
         prev.map(a =>
           a.id === apt.id
-            ? { ...a, status: 'FATURADO' }
+            ? { ...a, status: AppointmentStatus.FATURADO }
             : a
         )
       );
 
-      // Close detail modal
       setShowAppointmentDetailModal(false);
-
-      console.log(`✓ Fatura ${result.invoice?.invoiceNumber} emitida com sucesso.`);
-      alert(`✓ Fatura emitida: ${result.invoice?.invoiceNumber}`);
+      alert(`✓ Fatura emitida com sucesso.`);
     } catch (e) {
-      console.error('Error issuing invoice:', e);
-      alert('Erro ao emitir fatura. Verifique a consola.');
+      const errorMessage = e instanceof Error ? e.message : String(e);
+      alert(`Erro ao emitir fatura: ${errorMessage}`);
     }
   };
 
@@ -953,34 +838,24 @@ export default function AppointmentBooking({
     }
 
     try {
-      // We need to get the invoice ID - for now we'll use the job ID to fetch it
-      // In a real system, we'd store invoiceId on the appointment
-      // For this implementation, we'll call the payment endpoint with the amount
+      // Call server action to register payment and transition to PAGO
+      const result = await registarPagamento(
+        paymentApt.id,
+        amountValue,
+        paymentMethod,
+        paymentReference
+      );
 
-      const response = await fetch(`/api/invoices/by-job/${paymentApt.jobCardId}/pay`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          amount: amountValue,
-          method: paymentMethod,
-          reference: paymentReference,
-          paymentDate,
-        }),
-      });
-
-      if (!response.ok) {
-        const error = await response.json();
-        alert(`Erro ao processar pagamento: ${error.error || response.statusText}`);
+      if (!result.success) {
+        alert(`Erro ao processar pagamento: ${result.message}`);
         return;
       }
-
-      const result = await response.json();
 
       // Update appointment status to PAGO
       setAppointments(prev =>
         prev.map(a =>
           a.id === paymentApt.id
-            ? { ...a, status: 'PAGO' }
+            ? { ...a, status: AppointmentStatus.PAGO }
             : a
         )
       );
@@ -996,8 +871,7 @@ export default function AppointmentBooking({
       // Close detail modal
       setShowAppointmentDetailModal(false);
 
-      console.log(`✓ Pagamento processado: ${result.receiptNumber}`);
-      alert(`✓ Pagamento confirmado!\nRecibo: ${result.receiptNumber}`);
+      alert('✓ Pagamento confirmado com sucesso!');
     } catch (e) {
       console.error('Error processing payment:', e);
       alert('Erro ao processar pagamento. Verifique a consola.');
@@ -1415,11 +1289,11 @@ export default function AppointmentBooking({
   const getFirstDayOfMonth = (date: Date) => new Date(date.getFullYear(), date.getMonth(), 1).getDay();
 
   const getAppointmentCountByStatus = () => {
-    const counts = { pending: 0, confirmed: 0, inProgress: 0 };
+    const counts = { pending: 0, quotation: 0, inService: 0 };
     appointments.forEach(apt => {
-      if (apt.status === 'scheduled') counts.pending++;
-      else if (apt.status === 'confirmed') counts.confirmed++;
-      else if (apt.status === 'checked-in' || apt.status === 'in-progress') counts.inProgress++;
+      if (apt.status === AppointmentStatus.MARCACAO) counts.pending++;
+      else if ([AppointmentStatus.ORCAMENTACAO, AppointmentStatus.ORCAMENTO_ACEITE].includes(apt.status)) counts.quotation++;
+      else if ([AppointmentStatus.ORDEM_SERVICO, AppointmentStatus.TRABALHO_CONCLUIDO].includes(apt.status)) counts.inService++;
     });
     return counts;
   };
@@ -1581,20 +1455,25 @@ export default function AppointmentBooking({
                       >
                         <span className={isToday ? 'text-yellow-700 font-bold' : 'text-slate-700'}>{day}</span>
                         <div className="flex gap-1 mt-1 flex-wrap">
-                          {dayApts.slice(0, 3).map((apt, idx) => (
-                            <span
-                              key={idx}
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                apt.status === 'scheduled'
-                                  ? 'bg-yellow-500'
-                                  : apt.status === 'confirmed'
-                                  ? 'bg-blue-500'
-                                  : apt.status === 'in-progress'
-                                  ? 'bg-orange-500'
-                                  : 'bg-green-500'
-                              }`}
-                            />
-                          ))}
+                          {dayApts.slice(0, 3).map((apt, idx) => {
+                            const colorMap: Record<AppointmentStatusType, string> = {
+                              [AppointmentStatus.MARCACAO]: 'bg-blue-500',
+                              [AppointmentStatus.RECEPCAO_CONFIRMADA]: 'bg-cyan-500',
+                              [AppointmentStatus.ORCAMENTACAO]: 'bg-orange-500',
+                              [AppointmentStatus.ORCAMENTO_ACEITE]: 'bg-amber-500',
+                              [AppointmentStatus.ORDEM_SERVICO]: 'bg-purple-500',
+                              [AppointmentStatus.TRABALHO_CONCLUIDO]: 'bg-indigo-500',
+                              [AppointmentStatus.FATURADO]: 'bg-green-500',
+                              [AppointmentStatus.PAGO]: 'bg-emerald-500',
+                              [AppointmentStatus.CANCELADO]: 'bg-gray-500',
+                            };
+                            return (
+                              <span
+                                key={idx}
+                                className={`h-1.5 w-1.5 rounded-full ${colorMap[apt.status]}`}
+                              />
+                            );
+                          })}
                           {dayApts.length > 3 && (
                             <span className="text-xs text-slate-500">+{dayApts.length - 3}</span>
                           )}
@@ -1781,45 +1660,36 @@ export default function AppointmentBooking({
                         <td className="px-4 py-3 text-slate-700">{apt.serviceAdvisorName || '-'}</td>
                         <td className="px-4 py-3 text-slate-700">{apt.assignedTechnicianName || '-'}</td>
                         <td className="px-4 py-3">
-                          <span className={`px-2 py-1 text-xs rounded-full ${getStatusColor(apt.status).bg} ${getStatusColor(apt.status).text}`}>
-                            {apt.status}
-                          </span>
+                          {getStatusBadge(apt.status)}
                         </td>
                         <td className="px-4 py-3 text-right space-x-2">
-                          {(apt.status === 'scheduled' || apt.status === 'confirmed' || apt.status === 'MARCACAO') && (
+                          {(apt.status === AppointmentStatus.MARCACAO) && (
                             <>
                               <Button
                                 size="sm"
-                                variant="outline"
-                                className="text-xs"
-                                onClick={() => handleConfirm(apt)}
+                                className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                                onClick={() => {
+                                  setDefectMarkingApt(apt);
+                                  setShowDefectMarking(true);
+                                }}
                               >
-                                Confirm
+                                Confirmar Recepção
                               </Button>
                               <Button
                                 size="sm"
                                 variant="outline"
                                 className="text-xs text-red-600"
-                                onClick={() => handleNoShow(apt.id)}
+                                onClick={() => {
+                                  if (confirm(`Confirma o cancelamento?`)) {
+                                    setAppointments(prev => prev.map(a => a.id === apt.id ? { ...a, status: AppointmentStatus.CANCELADO } : a));
+                                  }
+                                }}
                               >
-                                Cancel
+                                Cancelar
                               </Button>
                             </>
                           )}
-                          {(apt.status === 'MARCACAO' || apt.status === 'confirmed' || apt.status === 'scheduled') && (
-                            <Button
-                              size="sm"
-                              className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
-                              onClick={() => {
-                                setDefectMarkingApt(apt);
-                                setShowDefectMarking(true);
-                              }}
-                            >
-                              <CheckCircle className="h-4 w-4 mr-1" />
-                              Confirmar Recepção
-                            </Button>
-                          )}
-                          {(apt.status === 'RECEPCAO_CONFIRMADA') && (
+                          {(apt.status === AppointmentStatus.RECEPCAO_CONFIRMADA) && (
                             <Button
                               size="sm"
                               className="text-xs bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60 disabled:cursor-not-allowed"
@@ -1839,7 +1709,7 @@ export default function AppointmentBooking({
                               )}
                             </Button>
                           )}
-                          {(apt.status === 'ORCAMENTO_ACEITE') && (
+                          {(apt.status === AppointmentStatus.ORCAMENTO_ACEITE) && (
                             <Button
                               size="sm"
                               className="text-xs bg-purple-600 hover:bg-purple-700 text-white"
@@ -1849,7 +1719,7 @@ export default function AppointmentBooking({
                               Criar Ordem
                             </Button>
                           )}
-                          {(apt.status === 'ORDEM_SERVICO') && (
+                          {(apt.status === AppointmentStatus.ORDEM_SERVICO) && (
                             <Button
                               size="sm"
                               className="text-xs bg-red-600 hover:bg-red-700 text-white"
@@ -1859,7 +1729,7 @@ export default function AppointmentBooking({
                               Terminar
                             </Button>
                           )}
-                          {(apt.status === 'TRABALHO_CONCLUIDO') && (
+                          {(apt.status === AppointmentStatus.TRABALHO_CONCLUIDO) && (
                             <Button
                               size="sm"
                               className="text-xs bg-green-600 hover:bg-green-700 text-white"
@@ -1869,7 +1739,7 @@ export default function AppointmentBooking({
                               Fatura
                             </Button>
                           )}
-                          {(apt.status === 'FATURADO') && (
+                          {(apt.status === AppointmentStatus.FATURADO) && (
                             <Button
                               size="sm"
                               className="text-xs bg-teal-600 hover:bg-teal-700 text-white"
@@ -2138,7 +2008,7 @@ export default function AppointmentBooking({
                             </Button>
                           </>
                         )}
-                        {(apt.status === 'RECEPCAO_CONFIRMADA') && (
+                        {(apt.status === AppointmentStatus.RECEPCAO_CONFIRMADA) && (
                           <>
                             <Button
                               onClick={() => handleCompleteReception(apt)}
@@ -2163,7 +2033,7 @@ export default function AppointmentBooking({
                             </Button>
                           </>
                         )}
-                        {(apt.status === 'ORCAMENTO_ACEITE') && (
+                        {(apt.status === AppointmentStatus.ORCAMENTO_ACEITE) && (
                           <>
                             <Button onClick={() => handleCreateJob(apt)} size="sm" className="bg-purple-600 hover:bg-purple-700 text-white">
                               <Plus className="h-4 w-4 mr-1" />Criar Ordem de Serviço
@@ -2173,7 +2043,7 @@ export default function AppointmentBooking({
                             </Button>
                           </>
                         )}
-                        {(apt.status === 'ORDEM_SERVICO') && (
+                        {(apt.status === AppointmentStatus.ORDEM_SERVICO) && (
                           <>
                             <Button onClick={() => handleTerminateWork(apt)} size="sm" className="bg-red-600 hover:bg-red-700 text-white">
                               <CheckCircle className="h-4 w-4 mr-1" />Terminar o Trabalho
@@ -2183,7 +2053,7 @@ export default function AppointmentBooking({
                             </Button>
                           </>
                         )}
-                        {(apt.status === 'TRABALHO_CONCLUIDO') && (
+                        {(apt.status === AppointmentStatus.TRABALHO_CONCLUIDO) && (
                           <>
                             <Button onClick={() => handleIssueInvoice(apt)} size="sm" className="bg-green-600 hover:bg-green-700 text-white">
                               <FileText className="h-4 w-4 mr-1" />Emitir Fatura
@@ -2193,7 +2063,7 @@ export default function AppointmentBooking({
                             </Button>
                           </>
                         )}
-                        {(apt.status === 'FATURADO') && (
+                        {(apt.status === AppointmentStatus.FATURADO) && (
                           <>
                             <Button onClick={() => {
                               setPaymentApt(apt);
@@ -2363,7 +2233,7 @@ export default function AppointmentBooking({
                   Vehicle Reception
                 </Button>
                 <div className="flex gap-2">
-                  {(selectedAppointmentDetail.status === 'RECEPCAO_CONFIRMADA' || selectedAppointmentDetail.status === 'confirmed') && (
+                  {(selectedAppointmentDetail.status === AppointmentStatus.RECEPCAO_CONFIRMADA || selectedAppointmentDetail.status === 'confirmed') && (
                     <Button
                       onClick={() => handleCompleteReception(selectedAppointmentDetail)}
                       className="bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60 disabled:cursor-not-allowed"
@@ -2391,7 +2261,7 @@ export default function AppointmentBooking({
                       Criar Ordem de Serviço
                     </Button>
                   )}
-                  {(selectedAppointmentDetail.status === 'ORDEM_SERVICO') && (
+                  {(selectedAppointmentDetail.status === AppointmentStatus.ORDEM_SERVICO) && (
                     <Button
                       onClick={() => handleTerminateWork(selectedAppointmentDetail)}
                       className="bg-red-600 hover:bg-red-700 text-white"
@@ -2400,7 +2270,7 @@ export default function AppointmentBooking({
                       Terminar o Trabalho
                     </Button>
                   )}
-                  {(selectedAppointmentDetail.status === 'TRABALHO_CONCLUIDO') && (
+                  {(selectedAppointmentDetail.status === AppointmentStatus.TRABALHO_CONCLUIDO) && (
                     <Button
                       onClick={() => handleIssueInvoice(selectedAppointmentDetail)}
                       className="bg-green-600 hover:bg-green-700 text-white"
@@ -2409,7 +2279,7 @@ export default function AppointmentBooking({
                       Emitir Fatura
                     </Button>
                   )}
-                  {(selectedAppointmentDetail.status === 'FATURADO') && (
+                  {(selectedAppointmentDetail.status === AppointmentStatus.FATURADO) && (
                     <Button
                       onClick={() => {
                         setPaymentApt(selectedAppointmentDetail);
