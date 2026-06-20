@@ -686,10 +686,17 @@ export default function AppointmentBooking({
     mileageOnArrival: number;
     fuelLevel: string;
   }) => {
-    if (!defectMarkingApt) return;
+    if (!defectMarkingApt) {
+      console.error('No appointment selected for reception');
+      alert('Erro: Nenhuma marcação selecionada.');
+      return;
+    }
+
+    console.log(`[Reception] Starting reception for appointment ${defectMarkingApt.id}`, { mileage: data.mileageOnArrival, fuel: data.fuelLevel, damages: data.damageMarkers.length });
 
     try {
       // Save combined reception data to appointment via API
+      console.log(`[Reception] Sending PATCH to /api/appointments/${defectMarkingApt.id}/reception`);
       const response = await fetch(`/api/appointments/${defectMarkingApt.id}/reception`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -702,6 +709,8 @@ export default function AppointmentBooking({
         }),
       });
 
+      console.log(`[Reception] API response status: ${response.status} ${response.statusText}`);
+
       if (!response.ok) {
         const errorData = await response.json();
         console.error('Failed to save reception data:', response.statusText, errorData);
@@ -709,7 +718,11 @@ export default function AppointmentBooking({
         return;
       }
 
+      const responseData = await response.json();
+      console.log(`[Reception] API success response:`, responseData);
+
       // Update local state
+      console.log(`[Reception] Updating appointment status to RECEPCAO_CONFIRMADA`);
       setAppointments(prev =>
         prev.map(apt =>
           apt.id === defectMarkingApt.id
@@ -725,12 +738,18 @@ export default function AppointmentBooking({
       );
 
       // Close modal
+      console.log(`[Reception] Closing modal`);
       setShowDefectMarking(false);
+      setDefectMarkingApt(null);
 
-      // Show success toast
-      console.log('✓ Recepção confirmada. Viatura pronta para orçamentação.');
+      // Show success message to user
+      console.log(`[Reception] Showing success alert`);
+      alert('✓ Recepção confirmada.\nViatura pronta para orçamentação.');
     } catch (e) {
       console.error('Error saving reception data:', e);
+      const errorMessage = e instanceof Error ? e.message : String(e);
+      console.error('Error details:', errorMessage);
+      alert(`Erro ao confirmar recepção:\n${errorMessage}`);
     }
   };
 
