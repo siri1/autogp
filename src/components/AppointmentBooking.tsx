@@ -792,6 +792,50 @@ export default function AppointmentBooking({
     }
   };
 
+  const handleTerminateWork = async (apt: Appointment) => {
+    if (!confirm(`Confirma o término do trabalho para ${apt.vehiclePlate}?`)) {
+      return;
+    }
+
+    try {
+      // Get the job ID from the appointment
+      if (!apt.jobCardId) {
+        alert('Erro: Nenhuma ordem de serviço associada a esta marcação.');
+        return;
+      }
+
+      // Update appointment status to TRABALHO_CONCLUIDO
+      const response = await fetch(`/api/appointments/${apt.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'TRABALHO_CONCLUIDO' }),
+      });
+
+      if (!response.ok) {
+        console.error('Failed to complete work:', response.statusText);
+        alert('Erro ao encerrar o trabalho.');
+        return;
+      }
+
+      // Update local state
+      setAppointments(prev =>
+        prev.map(a =>
+          a.id === apt.id
+            ? { ...a, status: 'TRABALHO_CONCLUIDO' }
+            : a
+        )
+      );
+
+      // Close detail modal
+      setShowAppointmentDetailModal(false);
+
+      console.log(`✓ Trabalho encerrado para ${apt.vehiclePlate}.`);
+    } catch (e) {
+      console.error('Error terminating work:', e);
+      alert('Erro ao encerrar o trabalho. Verifique a consola.');
+    }
+  };
+
   const handleRebook = (apt: Appointment) => {
     setRebookApt(apt);
     setRebookDate(apt.date);
@@ -1627,6 +1671,16 @@ export default function AppointmentBooking({
                               Criar Ordem
                             </Button>
                           )}
+                          {(apt.status === 'ORDEM_SERVICO') && (
+                            <Button
+                              size="sm"
+                              className="text-xs bg-red-600 hover:bg-red-700 text-white"
+                              onClick={() => handleTerminateWork(apt)}
+                            >
+                              <CheckCircle className="h-4 w-4 mr-1" />
+                              Terminar
+                            </Button>
+                          )}
                           {(apt.status === 'in-progress' || apt.status === 'completed') && (
                             <Button
                               size="sm"
@@ -1903,6 +1957,16 @@ export default function AppointmentBooking({
                             </Button>
                           </>
                         )}
+                        {(apt.status === 'ORDEM_SERVICO') && (
+                          <>
+                            <Button onClick={() => handleTerminateWork(apt)} size="sm" className="bg-red-600 hover:bg-red-700 text-white">
+                              <CheckCircle className="h-4 w-4 mr-1" />Terminar o Trabalho
+                            </Button>
+                            <Button onClick={() => handleRebook(apt)} size="sm" variant="outline" className="text-blue-600 border-blue-200 hover:bg-blue-50">
+                              <Calendar className="h-4 w-4 mr-1" />Rebook
+                            </Button>
+                          </>
+                        )}
                         {apt.walkAroundInspectionId && !jobCards[apt.id] && (
                           <Button onClick={() => openQuotation(apt)} size="sm" variant="outline" className="text-purple-600 border-purple-200 hover:bg-purple-50">
                             <FileText className="h-4 w-4 mr-1" />{t.aptQuotation}
@@ -2076,6 +2140,15 @@ export default function AppointmentBooking({
                     >
                       <Plus className="h-4 w-4 mr-2" />
                       Criar Ordem de Serviço
+                    </Button>
+                  )}
+                  {(selectedAppointmentDetail.status === 'ORDEM_SERVICO') && (
+                    <Button
+                      onClick={() => handleTerminateWork(selectedAppointmentDetail)}
+                      className="bg-red-600 hover:bg-red-700 text-white"
+                    >
+                      <CheckCircle className="h-4 w-4 mr-2" />
+                      Terminar o Trabalho
                     </Button>
                   )}
                   <Button variant="outline" onClick={() => setShowAppointmentDetailModal(false)}>
