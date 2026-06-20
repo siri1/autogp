@@ -128,12 +128,15 @@ export async function POST(request: NextRequest) {
 
     // Validate enum fields
     const validStatuses = [
-      'PENDING',
-      'CONFIRMED',
-      'IN_PROGRESS',
-      'COMPLETED',
-      'CANCELLED',
-      'NO_SHOW',
+      'MARCACAO',
+      'RECEPCAO_CONFIRMADA',
+      'ORCAMENTACAO',
+      'ORCAMENTO_ACEITE',
+      'ORDEM_SERVICO',
+      'TRABALHO_CONCLUIDO',
+      'FATURADO',
+      'PAGO',
+      'CANCELADO',
     ];
     const validServiceTypes = [
       'GENERAL_SERVICE',
@@ -184,7 +187,7 @@ export async function POST(request: NextRequest) {
             lt: new Date(appointmentDate.getFullYear(), appointmentDate.getMonth(), appointmentDate.getDate() + 1),
           },
           appointmentNumber: { not: apt.appointmentNumber },
-          status: { in: ['PENDING', 'CONFIRMED', 'IN_PROGRESS'] }, // Don't check completed/cancelled
+          status: { in: ['MARCACAO', 'RECEPCAO_CONFIRMADA', 'ORCAMENTACAO', 'ORCAMENTO_ACEITE', 'ORDEM_SERVICO', 'TRABALHO_CONCLUIDO'] }, // Don't check completed/cancelled
         },
       });
 

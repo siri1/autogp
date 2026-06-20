@@ -247,26 +247,31 @@ export default function VehicleReceptionInspection({
   };
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold">Ficha de Recepção de Viatura</h2>
-        <p className="text-sm text-slate-600 mt-1">
-          {appointment.appointmentNumber} — {appointment.vehicleMake} {appointment.vehicleModel} ({appointment.vehiclePlate})
-        </p>
+    <div className="w-full h-screen flex flex-col bg-slate-50 overflow-hidden">
+      {/* Enhanced Header */}
+      <div className="bg-white border-b shadow-sm px-8 py-4 shrink-0">
+        <h1 className="text-3xl font-bold text-slate-900 mb-2">Ficha de Recepção</h1>
+        <div className="grid grid-cols-6 gap-6 text-sm">
+          <div><p className="text-slate-600 font-semibold text-xs uppercase">Marcação</p><p className="text-slate-900 font-mono">{appointment.appointmentNumber}</p></div>
+          <div><p className="text-slate-600 font-semibold text-xs uppercase">Viatura</p><p className="text-slate-900">{appointment.vehicleMake} {appointment.vehicleModel}</p></div>
+          <div><p className="text-slate-600 font-semibold text-xs uppercase">Matrícula</p><p className="text-slate-900 font-mono font-bold">{appointment.vehiclePlate}</p></div>
+          <div><p className="text-slate-600 font-semibold text-xs uppercase">Cliente</p><p className="text-slate-900">{appointment.customerName}</p></div>
+          <div><p className="text-slate-600 font-semibold text-xs uppercase">Telefone</p><p className="text-slate-900">{appointment.customerPhone}</p></div>
+          <div><p className="text-slate-600 font-semibold text-xs uppercase">Danos</p><p className="text-slate-900 font-bold text-lg text-blue-600">{markers.length}</p></div>
+        </div>
       </div>
 
-      {/* SECTION 1 — Diagrama de Danos */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg uppercase tracking-wide">Diagrama de Danos</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-3 gap-6">
-            {/* Vehicle Diagram */}
-            <div className="col-span-2">
-              <div className="border rounded-lg p-4 bg-slate-50">
-                <p className="text-xs text-slate-600 mb-3">Clique nas áreas da viatura para marcar danos</p>
-                <svg viewBox="0 0 200 330" className="w-full border border-slate-300 rounded bg-white cursor-crosshair">
+      {/* Main Content */}
+      <div className="flex-1 overflow-hidden flex gap-6 p-6">
+        {/* Left - Vehicle Diagram */}
+        <div className="flex-1 flex flex-col min-w-0">
+          <Card className="flex-1 flex flex-col overflow-hidden">
+            <CardHeader className="pb-3 border-b bg-gradient-to-r from-slate-50 to-slate-100 shrink-0">
+              <CardTitle className="text-lg uppercase tracking-wide">Diagrama de Danos da Viatura</CardTitle>
+              <p className="text-xs text-slate-600 mt-1">Clique nas áreas para marcar danos pré-existentes</p>
+            </CardHeader>
+            <CardContent className="flex-1 flex flex-col items-center justify-start p-6 overflow-y-auto">
+              <svg viewBox="0 0 200 330" className="w-full max-h-96 border-2 border-slate-300 rounded-lg bg-white cursor-crosshair">
                   {CAR_ZONES.map(zone => (
                     <polygon
                       key={zone.id}
@@ -287,8 +292,8 @@ export default function VehicleReceptionInspection({
                       rx="7"
                       ry="18"
                       fill="#1f2937"
-                      stroke={selectedZone === zone.id ? '#3b82f6' : '#374151'}
-                      strokeWidth={selectedZone === zone.id ? '1.5' : '1'}
+                      stroke={selectedZone === zone.id ? '#2563eb' : '#374151'}
+                      strokeWidth={selectedZone === zone.id ? '2' : '1'}
                       style={{ cursor: 'pointer' }}
                       onClick={() => setSelectedZone(zone.id)}
                       className="hover:opacity-90 transition-opacity"
@@ -315,25 +320,51 @@ export default function VehicleReceptionInspection({
                     );
                   })}
                 </svg>
-              </div>
 
               {selectedZone && (
-                <div className="mt-4 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                <div className="mt-4 p-3 bg-blue-50 border border-blue-200 rounded-lg text-center w-full">
                   <p className="text-sm font-semibold text-blue-900">
                     Selecionado: {getZoneLabel(selectedZone)}
                   </p>
                 </div>
               )}
-            </div>
 
-            {/* Damage Form */}
-            <div className="space-y-4">
+              {markers.length > 0 && (
+                <div className="mt-4 w-full">
+                  <p className="text-xs text-slate-600 font-semibold uppercase mb-2">Danos Marcados ({markers.length})</p>
+                  <div className="space-y-2 max-h-40 overflow-y-auto">
+                    {markers.map(marker => (
+                      <div key={marker.id} className={`flex items-start justify-between p-2 rounded text-xs ${getSeverityColor(marker.severity)}`}>
+                        <div className="flex-1">
+                          <p className="font-medium">{getZoneLabel(marker.zone)}</p>
+                          <p className="opacity-75">{DAMAGE_TYPES.find(t => t.value === marker.type)?.label}</p>
+                        </div>
+                        <button onClick={() => removeMarker(marker.id)} className="p-1 hover:bg-black/10 rounded">
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Right Sidebar - Form Controls */}
+        <div className="w-96 flex flex-col gap-4 overflow-y-auto">
+          {/* Damage Form Card */}
+          <Card className="flex-shrink-0">
+            <CardHeader className="pb-3 border-b bg-gradient-to-r from-blue-50 to-blue-100">
+              <CardTitle className="text-sm uppercase tracking-wide">Registar Dano</CardTitle>
+            </CardHeader>
+            <CardContent className="pt-4 space-y-4">
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">Tipo de Dano</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-2 uppercase">Tipo de Dano</label>
                 <select
                   value={damageForm.type}
                   onChange={e => setDamageForm(prev => ({ ...prev, type: e.target.value as any }))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded border border-slate-300 px-2 py-1.5 text-xs"
                 >
                   {DAMAGE_TYPES.map(t => (
                     <option key={t.value} value={t.value}>{t.label}</option>
@@ -342,16 +373,16 @@ export default function VehicleReceptionInspection({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">Gravidade</label>
-                <div className="flex gap-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-2 uppercase">Gravidade</label>
+                <div className="flex gap-1.5">
                   {DAMAGE_SEVERITIES.map(s => (
                     <button
                       key={s.value}
                       onClick={() => setDamageForm(prev => ({ ...prev, severity: s.value as any }))}
-                      className={`flex-1 px-3 py-2 rounded text-sm font-medium transition-colors ${
+                      className={`flex-1 px-2 py-1 rounded text-xs font-bold transition-colors ${
                         damageForm.severity === s.value
-                          ? `${s.color} border-2 border-current`
-                          : `${s.color} border border-transparent opacity-50`
+                          ? `${s.color} border-2 border-current text-white`
+                          : `${s.color} border border-transparent opacity-40 text-white`
                       }`}
                     >
                       {s.label}
@@ -361,104 +392,97 @@ export default function VehicleReceptionInspection({
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">Notas (Opcional)</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-2 uppercase">Notas (Opcional)</label>
                 <textarea
                   value={damageForm.notes}
                   onChange={e => setDamageForm(prev => ({ ...prev, notes: e.target.value }))}
                   placeholder="Descrever..."
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm h-20"
+                  className="w-full rounded border border-slate-300 px-2 py-1.5 text-xs h-16"
                 />
               </div>
 
               <Button
                 onClick={addMarker}
                 disabled={!selectedZone}
-                className="w-full bg-blue-600 hover:bg-blue-700 text-white"
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white text-xs h-8"
               >
-                <Plus className="h-4 w-4 mr-2" />
+                <Plus className="h-3 w-3 mr-1" />
                 Adicionar Dano
               </Button>
-            </div>
-          </div>
+            </CardContent>
+          </Card>
 
-          {/* Damage List */}
-          {markers.length > 0 && (
-            <div className="border-t pt-4">
-              <h3 className="font-semibold text-slate-900 mb-3 uppercase tracking-wide">Danos Marcados ({markers.length})</h3>
-              <div className="space-y-2">
-                {markers.map(marker => (
-                  <div key={marker.id} className={`flex items-start justify-between p-3 rounded-lg ${getSeverityColor(marker.severity)}`}>
-                    <div>
-                      <p className="text-sm font-medium">{getZoneLabel(marker.zone)}</p>
-                      <p className="text-xs opacity-75">
-                        {DAMAGE_TYPES.find(t => t.value === marker.type)?.label} • {DAMAGE_SEVERITIES.find(s => s.value === marker.severity)?.label}
-                      </p>
-                      {marker.notes && <p className="text-xs mt-1 opacity-75">{marker.notes}</p>}
-                    </div>
-                    <button
-                      onClick={() => removeMarker(marker.id)}
-                      className="p-1 hover:bg-black/10 rounded"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                ))}
+          {/* Severity Legend */}
+          <Card className="flex-shrink-0">
+            <CardHeader className="pb-2 border-b bg-gradient-to-r from-slate-50 to-slate-100">
+              <CardTitle className="text-xs uppercase tracking-wide">Legenda de Gravidade</CardTitle>
+            </CardHeader>
+            <CardContent className="pt-3 space-y-2">
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded-full bg-yellow-400"></div>
+                <span className="text-xs text-slate-700">Leve — Pequenos danos cosméticos</span>
               </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded-full bg-orange-400"></div>
+                <span className="text-xs text-slate-700">Moderado — Danos visíveis</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="w-3 h-3 rounded-full bg-red-500"></div>
+                <span className="text-xs text-slate-700">Grave — Danos estruturais</span>
+              </div>
+            </CardContent>
+          </Card>
 
-      {/* SECTION 2 — Quilometragem e Combustível */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg uppercase tracking-wide">Quilometragem e Combustível</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-2">Quilometragem na Entrada *</label>
-              <input
-                type="number"
-                value={mileage}
-                onChange={e => setMileage(e.target.value)}
-                placeholder="0"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-              {mileage && parseInt(mileage) < 0 && (
-                <p className="text-xs text-red-600 mt-1">A quilometragem deve ser ≥ 0</p>
-              )}
-            </div>
+          {/* Mileage & Fuel Card */}
+          <Card className="flex-shrink-0">
+            <CardHeader className="pb-3 border-b bg-gradient-to-r from-emerald-50 to-emerald-100">
+              <CardTitle className="text-xs uppercase tracking-wide">Quilometragem e Combustível</CardTitle>
+            </CardHeader>
+            <CardContent className="pt-4 space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Quilometragem na Entrada *</label>
+                <input
+                  type="number"
+                  value={mileage}
+                  onChange={e => setMileage(e.target.value)}
+                  placeholder="0"
+                  className="w-full rounded border border-slate-300 px-2 py-1.5 text-xs"
+                />
+                {mileage && parseInt(mileage) < 0 && (
+                  <p className="text-xs text-red-600 mt-1">A quilometragem deve ser ≥ 0</p>
+                )}
+              </div>
 
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-2">Nível de Combustível *</label>
-              <FuelGaugeSelector level={fuelLevel} onChange={setFuelLevel} />
-            </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-2">Nível de Combustível *</label>
+                <FuelGaugeSelector level={fuelLevel} onChange={setFuelLevel} />
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Actions */}
+          <div className="flex gap-2 flex-shrink-0">
+            <Button variant="outline" onClick={onCancel} disabled={isSubmitting} className="flex-1 h-9 text-xs">
+              Cancelar
+            </Button>
+            <Button
+              onClick={handleSubmit}
+              disabled={!canSubmit || isSubmitting}
+              className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white h-9 text-xs"
+            >
+              <Download className="h-3 w-3 mr-1" />
+              {isSubmitting ? 'Guardando...' : 'Confirmar'}
+            </Button>
           </div>
-        </CardContent>
-      </Card>
-
-      {/* Info Banner */}
-      <div className="flex gap-3 p-3 bg-amber-50 border border-amber-200 rounded-lg">
-        <AlertCircle className="h-5 w-5 text-amber-600 flex-shrink-0 mt-0.5" />
-        <p className="text-sm text-amber-700">
-          Documente todos os danos pré-existentes. Isto protege tanto o cliente como a oficina.
-        </p>
+        </div>
       </div>
 
-      {/* Actions */}
-      <div className="flex gap-3 justify-end border-t pt-4">
-        <Button variant="outline" onClick={onCancel} disabled={isSubmitting}>
-          Cancelar
-        </Button>
-        <Button
-          onClick={handleSubmit}
-          disabled={!canSubmit || isSubmitting}
-          className="bg-emerald-600 hover:bg-emerald-700 text-white"
-        >
-          <Download className="h-4 w-4 mr-2" />
-          {isSubmitting ? 'Guardando...' : 'Confirmar Recepção'}
-        </Button>
+      {/* Footer Info Banner */}
+      <div className="bg-amber-50 border-t border-amber-200 px-8 py-3 shrink-0 flex gap-3">
+        <AlertCircle className="h-5 w-5 text-amber-600 flex-shrink-0 mt-0.5" />
+        <p className="text-xs text-amber-700">
+          Documente todos os danos pré-existentes. Isto protege tanto o cliente como a oficina de responsabilidades futuras.
+        </p>
       </div>
     </div>
   );

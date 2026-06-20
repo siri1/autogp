@@ -1,13 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
 import createPrisma from '@/lib/db';
 
 /**
  * PATCH /api/appointments/:id
- * Update appointment with any status or field
+ * Generic appointment update endpoint
+ *
+ * WARNING: For status transitions, use specific server actions instead:
+ * - confirmarRecepcao() → ORCAMENTACAO
+ * - aceitarOrcamento() → ORCAMENTO_ACEITE
+ * - criarOrdemServico() → ORDEM_SERVICO
+ * - terminarTrabalho() → TRABALHO_CONCLUIDO
+ * - emitirFatura() → FATURADO
+ * - registarPagamento() → PAGO
+ *
+ * This endpoint is for non-status updates (e.g., notes, estimated cost).
+ * For status changes, use the specific server actions which include proper validation
+ * and cache invalidation.
  *
  * Request body:
  * {
  *   status?: AppointmentStatus,
+ *   notes?: string,
+ *   estimatedCost?: number,
  *   ...other fields to update
  * }
  */
@@ -39,6 +54,13 @@ export async function PATCH(
       data: body,
     });
 
+    // Invalidate all related cache paths
+    revalidatePath('/marcacoes');
+    revalidatePath('/recepcao');
+    revalidatePath('/orcamentacao');
+    revalidatePath('/in-service');
+    revalidatePath('/faturacao');
+
     await prisma.$disconnect();
 
     return NextResponse.json({
@@ -47,9 +69,10 @@ export async function PATCH(
     });
   } catch (error) {
     await prisma.$disconnect();
-    console.error('[API] Appointment update error:', error);
+    const errorMsg = error instanceof Error ? error.message : String(error);
+    console.error('[API] Appointment update error:', errorMsg);
     return NextResponse.json(
-      { error: 'Internal server error' },
+      { error: errorMsg || 'Internal server error' },
       { status: 500 }
     );
   }
