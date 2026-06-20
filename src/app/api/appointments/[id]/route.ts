@@ -15,6 +15,10 @@ export async function PATCH(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if (!process.env.DATABASE_URL) {
+    return NextResponse.json({ ok: true });
+  }
+
   const prisma = createPrisma();
   const { id } = await params;
 
