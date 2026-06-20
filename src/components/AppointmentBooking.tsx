@@ -36,6 +36,7 @@ import {
   Table2,
   X,
   Package,
+  Loader2,
 } from 'lucide-react';
 import { quickExcelExport } from '@/lib/advanced-excel-export';
 import { generateSafeId } from '@/lib/id-utils';
@@ -438,6 +439,10 @@ export default function AppointmentBooking({
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().split('T')[0]);
 
+  // Reception completion states
+  const [isCompleting, setIsCompleting] = useState(false);
+  const [completingAptId, setCompletingAptId] = useState<number | null>(null);
+
   // ── Customer / vehicle picker helpers ────────────────────────────────────
 
   const resetPicker = () => {
@@ -730,8 +735,14 @@ export default function AppointmentBooking({
   };
 
   const handleCompleteReception = async (apt: Appointment) => {
+    // Prevent double-submission
+    if (isCompleting || completingAptId === apt.id) return;
+
+    setIsCompleting(true);
+    setCompletingAptId(apt.id);
+
     try {
-      // Advance status: RECEPCAO_CONFIRMADA → RECEPCAO_CONCLUIDA → ORCAMENTACAO
+      // Advance status: RECEPCAO_CONFIRMADA → ORCAMENTACAO
       const response = await fetch(`/api/appointments/${apt.id}/reception`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -741,7 +752,10 @@ export default function AppointmentBooking({
       });
 
       if (!response.ok) {
-        console.error('Failed to complete reception:', response.statusText);
+        const errorData = await response.json();
+        const errorMsg = errorData.error || response.statusText;
+        console.error('Failed to complete reception:', errorMsg);
+        alert(`Erro ao concluir recepção: ${errorMsg}\n\nTente novamente.`);
         return;
       }
 
@@ -757,10 +771,14 @@ export default function AppointmentBooking({
       // Close detail modal if open
       setShowAppointmentDetailModal(false);
 
-      // Show success toast
-      console.log('✓ Recepção concluída. Viatura movida para Orçamentação.');
+      // Show success message to user
+      alert('✓ Recepção concluída.\nViatura movida para Orçamentação.');
     } catch (e) {
       console.error('Error completing reception:', e);
+      alert('Erro ao concluir recepção. Verifique a consola.');
+    } finally {
+      setIsCompleting(false);
+      setCompletingAptId(null);
     }
   };
 
@@ -1785,11 +1803,21 @@ export default function AppointmentBooking({
                           {(apt.status === 'RECEPCAO_CONFIRMADA') && (
                             <Button
                               size="sm"
-                              className="text-xs bg-blue-600 hover:bg-blue-700 text-white"
+                              className="text-xs bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60 disabled:cursor-not-allowed"
                               onClick={() => handleCompleteReception(apt)}
+                              disabled={isCompleting && completingAptId === apt.id}
                             >
-                              <CheckCircle className="h-4 w-4 mr-1" />
-                              Concluir Recepção
+                              {isCompleting && completingAptId === apt.id ? (
+                                <>
+                                  <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                                  Processando...
+                                </>
+                              ) : (
+                                <>
+                                  <CheckCircle className="h-4 w-4 mr-1" />
+                                  Concluir Recepção
+                                </>
+                              )}
                             </Button>
                           )}
                           {(apt.status === 'ORCAMENTO_ACEITE') && (
@@ -2093,8 +2121,23 @@ export default function AppointmentBooking({
                         )}
                         {(apt.status === 'RECEPCAO_CONFIRMADA') && (
                           <>
-                            <Button onClick={() => handleCompleteReception(apt)} size="sm" className="bg-blue-600 hover:bg-blue-700 text-white">
-                              <CheckCircle className="h-4 w-4 mr-1" />Concluir Recepção
+                            <Button
+                              onClick={() => handleCompleteReception(apt)}
+                              size="sm"
+                              className="bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60 disabled:cursor-not-allowed"
+                              disabled={isCompleting && completingAptId === apt.id}
+                            >
+                              {isCompleting && completingAptId === apt.id ? (
+                                <>
+                                  <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                                  Processando...
+                                </>
+                              ) : (
+                                <>
+                                  <CheckCircle className="h-4 w-4 mr-1" />
+                                  Concluir Recepção
+                                </>
+                              )}
                             </Button>
                             <Button onClick={() => handleRebook(apt)} size="sm" variant="outline" className="text-blue-600 border-blue-200 hover:bg-blue-50">
                               <Calendar className="h-4 w-4 mr-1" />Rebook
@@ -2304,10 +2347,20 @@ export default function AppointmentBooking({
                   {(selectedAppointmentDetail.status === 'RECEPCAO_CONFIRMADA' || selectedAppointmentDetail.status === 'confirmed') && (
                     <Button
                       onClick={() => handleCompleteReception(selectedAppointmentDetail)}
-                      className="bg-blue-600 hover:bg-blue-700 text-white"
+                      className="bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-60 disabled:cursor-not-allowed"
+                      disabled={isCompleting && completingAptId === selectedAppointmentDetail.id}
                     >
-                      <CheckCircle className="h-4 w-4 mr-2" />
-                      Concluir Recepção
+                      {isCompleting && completingAptId === selectedAppointmentDetail.id ? (
+                        <>
+                          <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                          Processando...
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle className="h-4 w-4 mr-2" />
+                          Concluir Recepção
+                        </>
+                      )}
                     </Button>
                   )}
                   {(selectedAppointmentDetail.status === 'ORCAMENTO_ACEITE') && (
@@ -3148,26 +3201,14 @@ export default function AppointmentBooking({
       </Dialog>
 
       {/* Check-In Dialog */}
-      {/* Combined Vehicle Reception Inspection Modal */}
+      {/* Full-Screen Vehicle Reception Inspection Modal */}
       {showDefectMarking && defectMarkingApt && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 overflow-y-auto">
-          <div className="bg-white rounded-lg shadow-lg w-full max-w-5xl my-8 mx-4 p-6">
-            <div className="flex items-center justify-between mb-6">
-              <div />
-              <button
-                onClick={() => setShowDefectMarking(false)}
-                className="rounded-lg p-2 hover:bg-gray-100"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            <VehicleReceptionInspection
-              appointment={defectMarkingApt}
-              onComplete={handleReceptionInspectionComplete}
-              onCancel={() => setShowDefectMarking(false)}
-            />
-          </div>
+        <div className="fixed inset-0 z-50 bg-slate-100 overflow-hidden flex flex-col">
+          <VehicleReceptionInspection
+            appointment={defectMarkingApt}
+            onComplete={handleReceptionInspectionComplete}
+            onCancel={() => setShowDefectMarking(false)}
+          />
         </div>
       )}
 
