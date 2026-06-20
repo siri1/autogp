@@ -754,6 +754,44 @@ export default function AppointmentBooking({
     }
   };
 
+  const handleCreateJob = async (apt: Appointment) => {
+    if (!confirm(`Confirma a criação de uma Ordem de Serviço para ${apt.vehiclePlate}?`)) {
+      return;
+    }
+
+    try {
+      // Call the auto-job endpoint to create a job from this appointment
+      const response = await fetch(`/api/appointments/${apt.id}/auto-job`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+      if (!response.ok) {
+        console.error('Failed to create job:', response.statusText);
+        return;
+      }
+
+      const result = await response.json();
+
+      // Update appointment status to ORDEM_SERVICO
+      setAppointments(prev =>
+        prev.map(a =>
+          a.id === apt.id
+            ? { ...a, status: 'ORDEM_SERVICO', jobCardId: result.jobId }
+            : a
+        )
+      );
+
+      // Close detail modal
+      setShowAppointmentDetailModal(false);
+
+      // Show success toast
+      console.log(`✓ Ordem de Serviço ${result.jobNumber} criada com sucesso.`);
+    } catch (e) {
+      console.error('Error creating job:', e);
+    }
+  };
+
   const handleRebook = (apt: Appointment) => {
     setRebookApt(apt);
     setRebookDate(apt.date);
@@ -1579,6 +1617,16 @@ export default function AppointmentBooking({
                               Concluir Recepção
                             </Button>
                           )}
+                          {(apt.status === 'ORCAMENTO_ACEITE') && (
+                            <Button
+                              size="sm"
+                              className="text-xs bg-purple-600 hover:bg-purple-700 text-white"
+                              onClick={() => handleCreateJob(apt)}
+                            >
+                              <Plus className="h-4 w-4 mr-1" />
+                              Criar Ordem
+                            </Button>
+                          )}
                           {(apt.status === 'in-progress' || apt.status === 'completed') && (
                             <Button
                               size="sm"
@@ -1845,6 +1893,16 @@ export default function AppointmentBooking({
                             </Button>
                           </>
                         )}
+                        {(apt.status === 'ORCAMENTO_ACEITE') && (
+                          <>
+                            <Button onClick={() => handleCreateJob(apt)} size="sm" className="bg-purple-600 hover:bg-purple-700 text-white">
+                              <Plus className="h-4 w-4 mr-1" />Criar Ordem de Serviço
+                            </Button>
+                            <Button onClick={() => handleRebook(apt)} size="sm" variant="outline" className="text-blue-600 border-blue-200 hover:bg-blue-50">
+                              <Calendar className="h-4 w-4 mr-1" />Rebook
+                            </Button>
+                          </>
+                        )}
                         {apt.walkAroundInspectionId && !jobCards[apt.id] && (
                           <Button onClick={() => openQuotation(apt)} size="sm" variant="outline" className="text-purple-600 border-purple-200 hover:bg-purple-50">
                             <FileText className="h-4 w-4 mr-1" />{t.aptQuotation}
@@ -2009,6 +2067,15 @@ export default function AppointmentBooking({
                     >
                       <CheckCircle className="h-4 w-4 mr-2" />
                       Concluir Recepção
+                    </Button>
+                  )}
+                  {(selectedAppointmentDetail.status === 'ORCAMENTO_ACEITE') && (
+                    <Button
+                      onClick={() => handleCreateJob(selectedAppointmentDetail)}
+                      className="bg-purple-600 hover:bg-purple-700 text-white"
+                    >
+                      <Plus className="h-4 w-4 mr-2" />
+                      Criar Ordem de Serviço
                     </Button>
                   )}
                   <Button variant="outline" onClick={() => setShowAppointmentDetailModal(false)}>
