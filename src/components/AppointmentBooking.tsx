@@ -719,6 +719,41 @@ export default function AppointmentBooking({
     }
   };
 
+  const handleCompleteReception = async (apt: Appointment) => {
+    try {
+      // Advance status: RECEPCAO_CONFIRMADA → RECEPCAO_CONCLUIDA → ORCAMENTACAO
+      const response = await fetch(`/api/appointments/${apt.id}/reception`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: 'ORCAMENTACAO',
+        }),
+      });
+
+      if (!response.ok) {
+        console.error('Failed to complete reception:', response.statusText);
+        return;
+      }
+
+      // Update local state
+      setAppointments(prev =>
+        prev.map(a =>
+          a.id === apt.id
+            ? { ...a, status: 'ORCAMENTACAO' }
+            : a
+        )
+      );
+
+      // Close detail modal if open
+      setShowAppointmentDetailModal(false);
+
+      // Show success toast
+      console.log('✓ Recepção concluída. Viatura movida para Orçamentação.');
+    } catch (e) {
+      console.error('Error completing reception:', e);
+    }
+  };
+
   const handleRebook = (apt: Appointment) => {
     setRebookApt(apt);
     setRebookDate(apt.date);
@@ -1534,6 +1569,16 @@ export default function AppointmentBooking({
                               Confirmar Recepção
                             </Button>
                           )}
+                          {(apt.status === 'RECEPCAO_CONFIRMADA') && (
+                            <Button
+                              size="sm"
+                              className="text-xs bg-blue-600 hover:bg-blue-700 text-white"
+                              onClick={() => handleCompleteReception(apt)}
+                            >
+                              <CheckCircle className="h-4 w-4 mr-1" />
+                              Concluir Recepção
+                            </Button>
+                          )}
                           {(apt.status === 'in-progress' || apt.status === 'completed') && (
                             <Button
                               size="sm"
@@ -1790,6 +1835,16 @@ export default function AppointmentBooking({
                             </Button>
                           </>
                         )}
+                        {(apt.status === 'RECEPCAO_CONFIRMADA') && (
+                          <>
+                            <Button onClick={() => handleCompleteReception(apt)} size="sm" className="bg-blue-600 hover:bg-blue-700 text-white">
+                              <CheckCircle className="h-4 w-4 mr-1" />Concluir Recepção
+                            </Button>
+                            <Button onClick={() => handleRebook(apt)} size="sm" variant="outline" className="text-blue-600 border-blue-200 hover:bg-blue-50">
+                              <Calendar className="h-4 w-4 mr-1" />Rebook
+                            </Button>
+                          </>
+                        )}
                         {apt.walkAroundInspectionId && !jobCards[apt.id] && (
                           <Button onClick={() => openQuotation(apt)} size="sm" variant="outline" className="text-purple-600 border-purple-200 hover:bg-purple-50">
                             <FileText className="h-4 w-4 mr-1" />{t.aptQuotation}
@@ -1947,6 +2002,15 @@ export default function AppointmentBooking({
                   Vehicle Reception
                 </Button>
                 <div className="flex gap-2">
+                  {(selectedAppointmentDetail.status === 'RECEPCAO_CONFIRMADA' || selectedAppointmentDetail.status === 'confirmed') && (
+                    <Button
+                      onClick={() => handleCompleteReception(selectedAppointmentDetail)}
+                      className="bg-blue-600 hover:bg-blue-700 text-white"
+                    >
+                      <CheckCircle className="h-4 w-4 mr-2" />
+                      Concluir Recepção
+                    </Button>
+                  )}
                   <Button variant="outline" onClick={() => setShowAppointmentDetailModal(false)}>
                     Close
                   </Button>
