@@ -121,25 +121,37 @@ export interface DamageMarker {
   notes: string;
 }
 
-// Compact car zones with better proportions
+// Professional vehicle zones - Top-down view with proper proportions
 const CAR_ZONES = [
-  { id: 'hood', points: '50,15 140,15 140,90 50,90', label: 'Capô' },
-  { id: 'fl-fender', points: '20,25 50,15 50,90 20,100', label: 'Ala Esq' },
-  { id: 'fr-fender', points: '190,25 140,15 140,90 190,100', label: 'Ala Dir' },
-  { id: 'windscreen', points: '50,90 140,90 140,110 50,110', label: 'Pára-brisas' },
-  { id: 'fl-door', points: '15,100 50,90 50,180 15,185', label: 'Porta Esq' },
-  { id: 'roof', points: '55,110 135,110 135,170 55,170', label: 'Tejadilho' },
-  { id: 'fr-door', points: '205,100 140,90 140,180 205,185', label: 'Porta Dir' },
-  { id: 'rl-quarter', points: '15,185 50,180 50,245 15,240', label: 'Quarto Esq' },
-  { id: 'trunk', points: '50,170 140,170 140,245 50,245', label: 'Mala' },
-  { id: 'rr-quarter', points: '205,185 140,180 140,245 205,240', label: 'Quarto Dir' },
+  // Front section
+  { id: 'hood', path: 'M 60,25 L 140,25 L 145,75 L 55,75 Z', label: 'Capô' },
+  { id: 'windscreen', path: 'M 55,75 L 145,75 L 140,95 L 60,95 Z', label: 'Pára-brisas' },
+
+  // Front doors and sides
+  { id: 'fl-fender', path: 'M 40,75 L 60,75 L 60,145 L 35,145 Z', label: 'Ala Esq Diant' },
+  { id: 'fr-fender', path: 'M 140,75 L 160,75 L 165,145 L 140,145 Z', label: 'Ala Dir Diant' },
+
+  // Roof
+  { id: 'roof', path: 'M 60,95 L 140,95 L 140,165 L 60,165 Z', label: 'Tejadilho' },
+
+  // Front doors
+  { id: 'fl-door', path: 'M 35,95 L 75,95 L 75,145 L 35,145 Z', label: 'Porta Diant Esq' },
+  { id: 'fr-door', path: 'M 125,95 L 165,95 L 165,145 L 125,145 Z', label: 'Porta Diant Dir' },
+
+  // Rear doors
+  { id: 'rl-door', path: 'M 35,145 L 75,145 L 75,185 L 35,185 Z', label: 'Porta Traseira Esq' },
+  { id: 'rr-door', path: 'M 125,145 L 165,145 L 165,185 L 125,185 Z', label: 'Porta Traseira Dir' },
+
+  // Rear section
+  { id: 'trunk', path: 'M 60,165 L 140,165 L 145,215 L 55,215 Z', label: 'Mala' },
+  { id: 'rear-bumper', path: 'M 55,215 L 145,215 L 140,235 L 60,235 Z', label: 'Pára-choques' },
 ];
 
 const TIRE_ZONES = [
-  { id: 'tyre-fl', cx: 5, cy: 90, label: 'Pneu Dianteiro Esq' },
-  { id: 'tyre-fr', cx: 215, cy: 90, label: 'Pneu Dianteiro Dir' },
-  { id: 'tyre-rl', cx: 5, cy: 195, label: 'Pneu Traseiro Esq' },
-  { id: 'tyre-rr', cx: 215, cy: 195, label: 'Pneu Traseiro Dir' },
+  { id: 'tyre-fl', cx: 25, cy: 105, rx: 9, ry: 20, label: 'Pneu Dianteiro Esq' },
+  { id: 'tyre-fr', cx: 175, cy: 105, rx: 9, ry: 20, label: 'Pneu Dianteiro Dir' },
+  { id: 'tyre-rl', cx: 25, cy: 175, rx: 9, ry: 20, label: 'Pneu Traseiro Esq' },
+  { id: 'tyre-rr', cx: 175, cy: 175, rx: 9, ry: 20, label: 'Pneu Traseiro Dir' },
 ];
 
 const DAMAGE_TYPES = [
@@ -200,12 +212,12 @@ export default function VehicleReceptionInspection({
   };
 
   const getFill = (zoneId: string) => {
-    if (selectedZone === zoneId) return '#93c5fd';
+    if (selectedZone === zoneId) return '#60a5fa';
     const severity = worstSeverity(zoneId);
-    if (severity === 'severe') return '#fca5a5';
-    if (severity === 'moderate') return '#fed7aa';
-    if (severity === 'minor') return '#fef08a';
-    return '#e2e8f0';
+    if (severity === 'severe') return '#f87171';
+    if (severity === 'moderate') return '#fb923c';
+    if (severity === 'minor') return '#fbbf24';
+    return '#e5e7eb';
   };
 
   const addMarker = useCallback(() => {
@@ -290,62 +302,84 @@ export default function VehicleReceptionInspection({
                 </CardHeader>
                 <CardContent className="pt-4">
                   <div className="border-2 border-slate-200 rounded-lg bg-white p-2">
-                    <svg viewBox="0 0 220 260" className="w-full cursor-pointer bg-slate-50 rounded">
-                      {/* Car body */}
+                    <svg viewBox="0 0 200 250" className="w-full cursor-pointer bg-slate-50 rounded">
+                      {/* Car body - refined paths */}
                       {CAR_ZONES.map(zone => (
-                        <polygon
+                        <path
                           key={zone.id}
-                          points={zone.points}
+                          d={zone.path}
                           fill={getFill(zone.id)}
-                          stroke={selectedZone === zone.id ? '#2563eb' : '#cbd5e1'}
-                          strokeWidth={selectedZone === zone.id ? '2' : '1'}
+                          stroke={selectedZone === zone.id ? '#1d4ed8' : '#cbd5e1'}
+                          strokeWidth={selectedZone === zone.id ? '1.5' : '1'}
                           onClick={() => setSelectedZone(zone.id)}
-                          className="hover:opacity-85 transition-opacity"
+                          className="hover:opacity-90 transition-opacity"
                           style={{ cursor: 'pointer' }}
                         />
                       ))}
 
-                      {/* Tires */}
+                      {/* Tires - professional styling */}
                       {TIRE_ZONES.map(zone => (
-                        <ellipse
-                          key={zone.id}
-                          cx={zone.cx}
-                          cy={zone.cy}
-                          rx="8"
-                          ry="18"
-                          fill={getFill(zone.id)}
-                          stroke={selectedZone === zone.id ? '#2563eb' : '#cbd5e1'}
-                          strokeWidth={selectedZone === zone.id ? '2' : '1'}
-                          onClick={() => setSelectedZone(zone.id)}
-                          className="hover:opacity-85 transition-opacity"
-                          style={{ cursor: 'pointer' }}
-                        />
+                        <g key={zone.id}>
+                          {/* Tire outer ring */}
+                          <ellipse
+                            cx={zone.cx}
+                            cy={zone.cy}
+                            rx={zone.rx}
+                            ry={zone.ry}
+                            fill={getFill(zone.id)}
+                            stroke={selectedZone === zone.id ? '#1d4ed8' : '#9ca3af'}
+                            strokeWidth={selectedZone === zone.id ? '1.5' : '1'}
+                            onClick={() => setSelectedZone(zone.id)}
+                            className="hover:opacity-90 transition-opacity"
+                            style={{ cursor: 'pointer' }}
+                          />
+                          {/* Tire rim - inner circle */}
+                          <circle
+                            cx={zone.cx}
+                            cy={zone.cy}
+                            r="4"
+                            fill="#64748b"
+                            stroke="white"
+                            strokeWidth="0.5"
+                            pointerEvents="none"
+                          />
+                        </g>
                       ))}
 
                       {/* Damage markers */}
                       {markers.map(marker => {
-                        const zone = CAR_ZONES.find(z => z.id === marker.zone);
                         const tireZone = TIRE_ZONES.find(z => z.id === marker.zone);
-                        let x = 0, y = 0;
+                        let x = 100, y = 50; // Default center
 
-                        if (zone) {
-                          const points = zone.points.split(' ');
-                          const firstPoint = points[0].split(',');
-                          x = parseInt(firstPoint[0]);
-                          y = parseInt(firstPoint[1]);
-                        } else if (tireZone) {
+                        if (tireZone) {
                           x = tireZone.cx;
                           y = tireZone.cy;
+                        } else if (marker.zone === 'hood') {
+                          x = 100; y = 50;
+                        } else if (marker.zone === 'roof') {
+                          x = 100; y = 130;
+                        } else if (marker.zone === 'trunk') {
+                          x = 100; y = 190;
+                        } else if (marker.zone === 'windscreen') {
+                          x = 100; y = 85;
+                        } else if (marker.zone.includes('fl')) {
+                          x = 45; y = 110;
+                        } else if (marker.zone.includes('fr')) {
+                          x = 155; y = 110;
+                        } else if (marker.zone.includes('rl')) {
+                          x = 45; y = 165;
+                        } else if (marker.zone.includes('rr')) {
+                          x = 155; y = 165;
                         }
 
                         const colors = {
-                          minor: '#eab308',
-                          moderate: '#f97316',
-                          severe: '#dc2626',
+                          minor: '#fbbf24',
+                          moderate: '#fb923c',
+                          severe: '#f87171',
                         };
 
                         return (
-                          <circle key={`marker-${marker.id}`} cx={x} cy={y} r="3"
+                          <circle key={`marker-${marker.id}`} cx={x} cy={y} r="3.5"
                             fill={colors[marker.severity]} stroke="white" strokeWidth="1.5" />
                         );
                       })}
