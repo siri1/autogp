@@ -121,37 +121,44 @@ export interface DamageMarker {
   notes: string;
 }
 
-// Professional vehicle zones - Top-down view with proper proportions
+// Professional vehicle zones - Clean top-down sedan view
 const CAR_ZONES = [
-  // Front section
-  { id: 'hood', path: 'M 60,25 L 140,25 L 145,75 L 55,75 Z', label: 'Capô' },
-  { id: 'windscreen', path: 'M 55,75 L 145,75 L 140,95 L 60,95 Z', label: 'Pára-brisas' },
+  // Front bumper & hood
+  { id: 'hood', path: 'M 70,15 Q 100,10 130,15 L 135,55 Q 100,50 65,55 Z', label: 'Capô' },
 
-  // Front doors and sides
-  { id: 'fl-fender', path: 'M 40,75 L 60,75 L 60,145 L 35,145 Z', label: 'Ala Esq Diant' },
-  { id: 'fr-fender', path: 'M 140,75 L 160,75 L 165,145 L 140,145 Z', label: 'Ala Dir Diant' },
+  // Front windscreen
+  { id: 'windscreen', path: 'M 65,55 Q 100,50 135,55 L 130,75 Q 100,80 70,75 Z', label: 'Pára-brisas' },
 
-  // Roof
-  { id: 'roof', path: 'M 60,95 L 140,95 L 140,165 L 60,165 Z', label: 'Tejadilho' },
+  // Front left fender
+  { id: 'fl-fender', path: 'M 45,50 Q 65,45 65,75 L 45,85 Z', label: 'Ala Esq' },
 
-  // Front doors
-  { id: 'fl-door', path: 'M 35,95 L 75,95 L 75,145 L 35,145 Z', label: 'Porta Diant Esq' },
-  { id: 'fr-door', path: 'M 125,95 L 165,95 L 165,145 L 125,145 Z', label: 'Porta Diant Dir' },
+  // Front right fender
+  { id: 'fr-fender', path: 'M 155,50 Q 135,45 135,75 L 155,85 Z', label: 'Ala Dir' },
 
-  // Rear doors
-  { id: 'rl-door', path: 'M 35,145 L 75,145 L 75,185 L 35,185 Z', label: 'Porta Traseira Esq' },
-  { id: 'rr-door', path: 'M 125,145 L 165,145 L 165,185 L 125,185 Z', label: 'Porta Traseira Dir' },
+  // Roof section
+  { id: 'roof', path: 'M 70,75 Q 100,80 130,75 L 130,150 Q 100,155 70,150 Z', label: 'Tejadilho' },
 
-  // Rear section
-  { id: 'trunk', path: 'M 60,165 L 140,165 L 145,215 L 55,215 Z', label: 'Mala' },
-  { id: 'rear-bumper', path: 'M 55,215 L 145,215 L 140,235 L 60,235 Z', label: 'Pára-choques' },
+  // Left side (doors)
+  { id: 'l-doors', path: 'M 45,80 Q 65,75 65,150 Q 50,155 45,145 Z', label: 'Lado Esq' },
+
+  // Right side (doors)
+  { id: 'r-doors', path: 'M 155,80 Q 135,75 135,150 Q 150,155 155,145 Z', label: 'Lado Dir' },
+
+  // Rear windscreen
+  { id: 'rear-window', path: 'M 70,150 Q 100,155 130,150 L 130,170 Q 100,175 70,170 Z', label: 'Janela Traseira' },
+
+  // Trunk/Rear
+  { id: 'trunk', path: 'M 65,170 Q 100,175 135,170 L 130,210 Q 100,220 70,210 Z', label: 'Mala' },
+
+  // Rear bumper
+  { id: 'rear-bumper', path: 'M 70,210 Q 100,220 130,210 L 135,235 Q 100,240 65,235 Z', label: 'Pára-choques' },
 ];
 
 const TIRE_ZONES = [
-  { id: 'tyre-fl', cx: 25, cy: 105, rx: 9, ry: 20, label: 'Pneu Dianteiro Esq' },
-  { id: 'tyre-fr', cx: 175, cy: 105, rx: 9, ry: 20, label: 'Pneu Dianteiro Dir' },
-  { id: 'tyre-rl', cx: 25, cy: 175, rx: 9, ry: 20, label: 'Pneu Traseiro Esq' },
-  { id: 'tyre-rr', cx: 175, cy: 175, rx: 9, ry: 20, label: 'Pneu Traseiro Dir' },
+  { id: 'tyre-fl', cx: 40, cy: 85, rx: 8, ry: 22, label: 'Pneu Diant Esq' },
+  { id: 'tyre-fr', cx: 160, cy: 85, rx: 8, ry: 22, label: 'Pneu Diant Dir' },
+  { id: 'tyre-rl', cx: 40, cy: 165, rx: 8, ry: 22, label: 'Pneu Traseiro Esq' },
+  { id: 'tyre-rr', cx: 160, cy: 165, rx: 8, ry: 22, label: 'Pneu Traseiro Dir' },
 ];
 
 const DAMAGE_TYPES = [
@@ -301,26 +308,39 @@ export default function VehicleReceptionInspection({
                   <p className="text-xs text-slate-600 mt-1">Clique para marcar danos</p>
                 </CardHeader>
                 <CardContent className="pt-4">
-                  <div className="border-2 border-slate-200 rounded-lg bg-white p-2">
-                    <svg viewBox="0 0 200 250" className="w-full cursor-pointer bg-slate-50 rounded">
-                      {/* Car body - refined paths */}
+                  <div className="border-2 border-slate-200 rounded-lg bg-white p-3">
+                    <svg viewBox="10 0 180 250" className="w-full cursor-pointer bg-slate-50 rounded" preserveAspectRatio="xMidYMid meet">
+                      {/* Car body outline - clean sedan shape */}
+                      <g>
+                        {/* Main body outline */}
+                        <path
+                          d="M 70,15 Q 100,10 130,15 L 135,55 Q 100,50 65,55 L 65,170 Q 100,175 135,170 L 130,210 Q 100,220 70,210 L 65,170 Q 100,155 135,150 L 130,75 Q 100,80 70,75 L 65,55 Q 100,50 65,55 Z"
+                          fill="none"
+                          stroke="#cbd5e1"
+                          strokeWidth="0.5"
+                          pointerEvents="none"
+                        />
+                      </g>
+
+                      {/* Car zones - clickable sections */}
                       {CAR_ZONES.map(zone => (
                         <path
                           key={zone.id}
                           d={zone.path}
                           fill={getFill(zone.id)}
-                          stroke={selectedZone === zone.id ? '#1d4ed8' : '#cbd5e1'}
-                          strokeWidth={selectedZone === zone.id ? '1.5' : '1'}
+                          stroke={selectedZone === zone.id ? '#1d4ed8' : 'transparent'}
+                          strokeWidth={selectedZone === zone.id ? '1.5' : '0'}
                           onClick={() => setSelectedZone(zone.id)}
-                          className="hover:opacity-90 transition-opacity"
+                          className="hover:opacity-85 transition-opacity"
                           style={{ cursor: 'pointer' }}
+                          opacity={selectedZone === zone.id ? '1' : '0.7'}
                         />
                       ))}
 
                       {/* Tires - professional styling */}
                       {TIRE_ZONES.map(zone => (
-                        <g key={zone.id}>
-                          {/* Tire outer ring */}
+                        <g key={zone.id} onClick={() => setSelectedZone(zone.id)} style={{ cursor: 'pointer' }}>
+                          {/* Tire outer */}
                           <ellipse
                             cx={zone.cx}
                             cy={zone.cy}
@@ -329,17 +349,15 @@ export default function VehicleReceptionInspection({
                             fill={getFill(zone.id)}
                             stroke={selectedZone === zone.id ? '#1d4ed8' : '#9ca3af'}
                             strokeWidth={selectedZone === zone.id ? '1.5' : '1'}
-                            onClick={() => setSelectedZone(zone.id)}
-                            className="hover:opacity-90 transition-opacity"
-                            style={{ cursor: 'pointer' }}
+                            className="hover:opacity-85 transition-opacity"
                           />
-                          {/* Tire rim - inner circle */}
+                          {/* Tire rim */}
                           <circle
                             cx={zone.cx}
                             cy={zone.cy}
-                            r="4"
-                            fill="#64748b"
-                            stroke="white"
+                            r="3.5"
+                            fill="#94a3b8"
+                            stroke="#e2e8f0"
                             strokeWidth="0.5"
                             pointerEvents="none"
                           />
@@ -349,27 +367,25 @@ export default function VehicleReceptionInspection({
                       {/* Damage markers */}
                       {markers.map(marker => {
                         const tireZone = TIRE_ZONES.find(z => z.id === marker.zone);
-                        let x = 100, y = 50; // Default center
+                        let x = 100, y = 120;
 
                         if (tireZone) {
                           x = tireZone.cx;
                           y = tireZone.cy;
-                        } else if (marker.zone === 'hood') {
-                          x = 100; y = 50;
-                        } else if (marker.zone === 'roof') {
-                          x = 100; y = 130;
-                        } else if (marker.zone === 'trunk') {
-                          x = 100; y = 190;
-                        } else if (marker.zone === 'windscreen') {
-                          x = 100; y = 85;
-                        } else if (marker.zone.includes('fl')) {
-                          x = 45; y = 110;
-                        } else if (marker.zone.includes('fr')) {
-                          x = 155; y = 110;
-                        } else if (marker.zone.includes('rl')) {
-                          x = 45; y = 165;
-                        } else if (marker.zone.includes('rr')) {
-                          x = 155; y = 165;
+                        } else {
+                          const positions: { [key: string]: [number, number] } = {
+                            'hood': [100, 35],
+                            'windscreen': [100, 65],
+                            'roof': [100, 115],
+                            'rear-window': [100, 160],
+                            'trunk': [100, 190],
+                            'fl-fender': [50, 60],
+                            'fr-fender': [150, 60],
+                            'l-doors': [50, 115],
+                            'r-doors': [150, 115],
+                            'rear-bumper': [100, 222],
+                          };
+                          [x, y] = positions[marker.zone] || [100, 120];
                         }
 
                         const colors = {
@@ -379,8 +395,16 @@ export default function VehicleReceptionInspection({
                         };
 
                         return (
-                          <circle key={`marker-${marker.id}`} cx={x} cy={y} r="3.5"
-                            fill={colors[marker.severity]} stroke="white" strokeWidth="1.5" />
+                          <circle
+                            key={`marker-${marker.id}`}
+                            cx={x}
+                            cy={y}
+                            r="3.5"
+                            fill={colors[marker.severity]}
+                            stroke="white"
+                            strokeWidth="1.5"
+                            pointerEvents="none"
+                          />
                         );
                       })}
                     </svg>
