@@ -114,26 +114,26 @@ export interface DamageMarker {
 }
 
 const CAR_ZONES = [
-  { id: 'front-bumper', points: '65,2 155,2 170,22 50,22', label: 'Capô' },
-  { id: 'fl-fender', points: '10,30 50,22 48,150 10,145', label: 'Ala Dianteira Esquerda' },
-  { id: 'hood', points: '50,22 170,22 170,150 50,150', label: 'Capô' },
-  { id: 'fr-fender', points: '210,30 170,22 172,150 210,145', label: 'Ala Dianteira Direita' },
-  { id: 'windscreen', points: '50,150 170,150 165,188 55,188', label: 'Pára-brisas' },
-  { id: 'fl-door', points: '8,150 50,150 50,330 8,325', label: 'Porta Dianteira Esquerda' },
-  { id: 'roof', points: '55,188 165,188 165,312 55,312', label: 'Tejadilho' },
-  { id: 'fr-door', points: '212,150 170,150 170,330 212,325', label: 'Porta Dianteira Direita' },
-  { id: 'rear-window', points: '55,312 165,312 170,350 50,350', label: 'Janela Traseira' },
-  { id: 'rl-quarter', points: '8,325 50,330 50,435 8,430', label: 'Quarto Traseiro Esquerdo' },
-  { id: 'trunk', points: '50,350 170,350 172,435 48,435', label: 'Mala' },
-  { id: 'rr-quarter', points: '212,325 170,330 170,435 212,430', label: 'Quarto Traseiro Direito' },
-  { id: 'rear-bumper', points: '50,435 170,435 157,455 63,455', label: 'Pára-choques Traseiro' },
+  { id: 'front-bumper', points: '60,8 140,8 152,20 48,20', label: 'Capô' },
+  { id: 'fl-fender', points: '20,25 48,20 47,105 20,102', label: 'Ala Esquerda' },
+  { id: 'hood', points: '48,20 152,20 152,105 48,105', label: 'Capô' },
+  { id: 'fr-fender', points: '180,25 152,20 153,105 180,102', label: 'Ala Direita' },
+  { id: 'windscreen', points: '48,105 152,105 148,125 52,125', label: 'Pára-brisas' },
+  { id: 'fl-door', points: '15,105 48,105 48,192 15,190', label: 'Porta Esquerda' },
+  { id: 'roof', points: '52,125 148,125 148,193 52,193', label: 'Tejadilho' },
+  { id: 'fr-door', points: '185,105 152,105 152,192 185,190', label: 'Porta Direita' },
+  { id: 'rear-window', points: '52,193 148,193 150,213 50,213', label: 'Janela Traseira' },
+  { id: 'rl-quarter', points: '15,190 48,192 48,301 15,299', label: 'Quarto Esquerdo' },
+  { id: 'trunk', points: '48,213 152,213 153,301 47,301', label: 'Mala' },
+  { id: 'rr-quarter', points: '185,190 152,192 152,301 185,299', label: 'Quarto Direito' },
+  { id: 'rear-bumper', points: '48,301 152,301 148,318 52,318', label: 'Pára-choques' },
 ];
 
 const TIRE_ZONES = [
-  { id: 'tyre-fl', cx: -7, cy: 82, label: 'Pneu Dianteiro Esquerdo' },
-  { id: 'tyre-fr', cx: 227, cy: 82, label: 'Pneu Dianteiro Direito' },
-  { id: 'tyre-rl', cx: -7, cy: 375, label: 'Pneu Traseiro Esquerdo' },
-  { id: 'tyre-rr', cx: 227, cy: 375, label: 'Pneu Traseiro Direito' },
+  { id: 'tyre-fl', cx: 8, cy: 90, label: 'Pneu Dianteiro Esq' },
+  { id: 'tyre-fr', cx: 192, cy: 90, label: 'Pneu Dianteiro Dir' },
+  { id: 'tyre-rl', cx: 8, cy: 260, label: 'Pneu Traseiro Esq' },
+  { id: 'tyre-rr', cx: 192, cy: 260, label: 'Pneu Traseiro Dir' },
 ];
 
 const DAMAGE_TYPES = [
@@ -266,7 +266,7 @@ export default function VehicleReceptionInspection({
             <div className="col-span-2">
               <div className="border rounded-lg p-4 bg-slate-50">
                 <p className="text-xs text-slate-600 mb-3">Clique nas áreas da viatura para marcar danos</p>
-                <svg viewBox="-18 0 256 475" className="w-full border border-slate-300 rounded bg-white cursor-crosshair">
+                <svg viewBox="0 0 200 330" className="w-full border border-slate-300 rounded bg-white cursor-crosshair">
                   {CAR_ZONES.map(zone => (
                     <polygon
                       key={zone.id}
@@ -284,14 +284,14 @@ export default function VehicleReceptionInspection({
                       key={zone.id}
                       cx={zone.cx}
                       cy={zone.cy}
-                      rx="10"
-                      ry="27"
-                      fill={getFill(zone.id)}
-                      stroke={selectedZone === zone.id ? '#3b82f6' : '#cbd5e1'}
-                      strokeWidth="1"
+                      rx="7"
+                      ry="18"
+                      fill="#1f2937"
+                      stroke={selectedZone === zone.id ? '#3b82f6' : '#374151'}
+                      strokeWidth={selectedZone === zone.id ? '1.5' : '1'}
                       style={{ cursor: 'pointer' }}
                       onClick={() => setSelectedZone(zone.id)}
-                      className="hover:opacity-80 transition-opacity"
+                      className="hover:opacity-90 transition-opacity"
                     />
                   ))}
                   {markers.map(marker => {
