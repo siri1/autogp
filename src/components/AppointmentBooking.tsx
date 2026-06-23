@@ -2823,11 +2823,11 @@ export default function AppointmentBooking({
                         )}
                         <select value={newAppointment.serviceType || ''}
                           onChange={e => {
-                            const selectedType = e.target.value;
-                            const pack = maintenancePacks.find(p => p.name === selectedType);
+                            const packName = e.target.value;
+                            const pack = maintenancePacks.find(p => p.name === packName);
                             setNewAppointment(prev => ({
                               ...prev,
-                              serviceType: selectedType,
+                              serviceType: pack ? pack.serviceType : prev.serviceType,
                               estimatedCost: pack ? pack.totalAmount : prev.estimatedCost,
                             }));
                           }}

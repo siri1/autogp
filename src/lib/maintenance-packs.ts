@@ -14,6 +14,7 @@ export interface MaintenancePack {
   name: string;
   description: string;
   category: string;
+  serviceType: 'GENERAL_SERVICE' | 'REPAIR' | 'WARRANTY' | 'BODY_WORK' | 'ELECTRICAL' | 'TYRES' | 'INSPECTION' | 'OTHER';
   labourTasks: LabourTask[];
   totalHours: number;
   totalAmount: number;
@@ -52,6 +53,7 @@ export const SAMPLE_MAINTENANCE_PACKS: MaintenancePack[] = [
     name: 'Full Service A',
     description: 'Standard full service for petrol vehicles up to 3.0L',
     category: 'Engine',
+    serviceType: 'GENERAL_SERVICE',
     labourTasks: [
       { id: 1, description: 'Engine oil drain & refill',     estimatedHours: 0.5,  rate: 5000, total: 2500  },
       { id: 2, description: 'Oil filter replacement',         estimatedHours: 0.25, rate: 5000, total: 1250  },
@@ -66,6 +68,7 @@ export const SAMPLE_MAINTENANCE_PACKS: MaintenancePack[] = [
     name: 'Brake Service',
     description: 'Front and rear brake inspection and pad replacement',
     category: 'Brakes',
+    serviceType: 'REPAIR',
     labourTasks: [
       { id: 1, description: 'Remove & inspect front brake callipers', estimatedHours: 1.0,  rate: 6000, total: 6000 },
       { id: 2, description: 'Replace front brake pads',               estimatedHours: 0.5,  rate: 6000, total: 3000 },
@@ -80,6 +83,7 @@ export const SAMPLE_MAINTENANCE_PACKS: MaintenancePack[] = [
     name: 'AC Service',
     description: 'Air conditioning system check, recharge & filter change',
     category: 'Air Conditioning',
+    serviceType: 'REPAIR',
     labourTasks: [
       { id: 1, description: 'AC system pressure test',            estimatedHours: 0.5,  rate: 5500, total: 2750 },
       { id: 2, description: 'Refrigerant recovery & recharge',    estimatedHours: 1.0,  rate: 5500, total: 5500 },
@@ -93,6 +97,7 @@ export const SAMPLE_MAINTENANCE_PACKS: MaintenancePack[] = [
     name: 'Suspension Check',
     description: 'Full suspension inspection with wheel alignment report',
     category: 'Suspension',
+    serviceType: 'INSPECTION',
     labourTasks: [
       { id: 1, description: 'Inspect front shock absorbers',  estimatedHours: 0.5,  rate: 6500, total: 3250 },
       { id: 2, description: 'Inspect rear shock absorbers',   estimatedHours: 0.5,  rate: 6500, total: 3250 },
@@ -106,6 +111,7 @@ export const SAMPLE_MAINTENANCE_PACKS: MaintenancePack[] = [
     name: 'Electrical Diagnostic',
     description: 'Full vehicle OBD diagnostic scan & battery / alternator test',
     category: 'Electrical',
+    serviceType: 'ELECTRICAL',
     labourTasks: [
       { id: 1, description: 'OBD-II diagnostic scan',    estimatedHours: 0.5,  rate: 7000, total: 3500 },
       { id: 2, description: 'Battery load test',         estimatedHours: 0.25, rate: 7000, total: 1750 },
@@ -119,6 +125,7 @@ export const SAMPLE_MAINTENANCE_PACKS: MaintenancePack[] = [
     name: 'Timing Belt Change',
     description: 'Timing belt, water pump & tensioner replacement',
     category: 'Engine',
+    serviceType: 'REPAIR',
     labourTasks: [
       { id: 1, description: 'Remove engine covers & accessories',           estimatedHours: 1.0, rate: 8000, total: 8000  },
       { id: 2, description: 'Remove & replace timing belt',                 estimatedHours: 2.0, rate: 8000, total: 16000 },

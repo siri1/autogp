@@ -67,6 +67,7 @@ const emptyPack = (): Partial<MaintenancePack> => ({
   name: '',
   description: '',
   category: 'General',
+  serviceType: 'GENERAL_SERVICE',
   labourTasks: [emptyTask()],
   isActive: true,
   applicableMakes: [],
@@ -181,6 +182,7 @@ export default function MaintenancePacks({ packs, onPacksChange }: MaintenancePa
         name: editingPack.name!,
         description: editingPack.description ?? '',
         category: editingPack.category!,
+        serviceType: editingPack.serviceType || 'GENERAL_SERVICE',
         labourTasks: tasks,
         totalHours,
         totalAmount,
@@ -436,6 +438,23 @@ export default function MaintenancePacks({ packs, onPacksChange }: MaintenancePa
                   {PACK_CATEGORIES.map(c => (
                     <option key={c} value={c}>{c}</option>
                   ))}
+                </select>
+              </div>
+              <div className="col-span-2 sm:col-span-1 space-y-1">
+                <label className="text-sm font-medium text-slate-700">Service Type *</label>
+                <select
+                  value={editingPack.serviceType ?? 'GENERAL_SERVICE'}
+                  onChange={e => setEditingPack(p => ({ ...p, serviceType: e.target.value as any }))}
+                  className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm"
+                >
+                  <option value="GENERAL_SERVICE">General Service</option>
+                  <option value="REPAIR">Repair</option>
+                  <option value="WARRANTY">Warranty</option>
+                  <option value="BODY_WORK">Body Work</option>
+                  <option value="ELECTRICAL">Electrical</option>
+                  <option value="TYRES">Tyres</option>
+                  <option value="INSPECTION">Inspection</option>
+                  <option value="OTHER">Other</option>
                 </select>
               </div>
               <div className="col-span-2 space-y-1">
