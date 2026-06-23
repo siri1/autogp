@@ -996,7 +996,7 @@ export default function AppointmentBooking({
       ['Appointment #', 'Date', 'Time', 'Customer', 'Phone', 'Vehicle', 'Service Type', 'Technician', 'Bay', 'Status', 'Est. Cost (Kz)'],
       historyApts.map(apt => [
         apt.appointmentNumber,
-        new Date(apt.date + 'T12:00:00').toLocaleDateString('pt-AO'),
+        new Date(typeof apt.date === 'string' && !apt.date.includes('T') ? apt.date + 'T12:00:00' : apt.date).toLocaleDateString('pt-AO'),
         apt.time,
         apt.customerName,
         apt.customerPhone,
@@ -1675,7 +1675,7 @@ export default function AppointmentBooking({
                     getFilteredListAppointments().map(apt => (
                       <tr key={apt.id} className="hover:bg-slate-50 transition">
                         <td className="px-4 py-3 font-mono font-semibold text-blue-600">{apt.appointmentNumber}</td>
-                        <td className="px-4 py-3 text-slate-700">{new Date(apt.date + 'T12:00:00').toLocaleDateString('pt-AO')} {apt.time}</td>
+                        <td className="px-4 py-3 text-slate-700">{new Date(typeof apt.date === 'string' && !apt.date.includes('T') ? apt.date + 'T12:00:00' : apt.date).toLocaleDateString('pt-AO')} {apt.time}</td>
                         <td className="px-4 py-3 text-slate-700">{apt.customerName}</td>
                         <td className="px-4 py-3 text-slate-700 font-mono text-sm">{apt.vehiclePlate}</td>
                         <td className="px-4 py-3 text-slate-700">{apt.serviceType}</td>
