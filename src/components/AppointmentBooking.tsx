@@ -526,7 +526,7 @@ export default function AppointmentBooking({
 
   const saveAppointment = async () => {
     // Create appointment object without ID (will be assigned by database)
-    const aptData: Partial<Appointment> = {
+    const aptData: any = {
       appointmentNumber: generateAppointmentNumber(),
       date: newAppointment.date!,
       time: newAppointment.time!,
@@ -540,16 +540,22 @@ export default function AppointmentBooking({
       vehiclePlate: newAppointment.vehiclePlate!,
       serviceType: newAppointment.serviceType!,
       description: newAppointment.description!,
-      assignedTechnicianId: newAppointment.assignedTechnicianId,
-      assignedTechnicianName: newAppointment.assignedTechnicianName,
       status: AppointmentStatus.MARCACAO,
       estimatedCost: newAppointment.estimatedCost,
       bayNumber: newAppointment.bayNumber,
       notes: newAppointment.notes,
-      serviceAdvisorId: newAppointment.serviceAdvisorId,
-      serviceAdvisorName: newAppointment.serviceAdvisorName,
       createdDate: today(),
     };
+
+    // Only include optional foreign keys if they have valid values
+    if (newAppointment.assignedTechnicianId && newAppointment.assignedTechnicianId > 0) {
+      aptData.assignedTechnicianId = newAppointment.assignedTechnicianId;
+      aptData.assignedTechnicianName = newAppointment.assignedTechnicianName;
+    }
+    if (newAppointment.serviceAdvisorId && newAppointment.serviceAdvisorId > 0) {
+      aptData.serviceAdvisorId = newAppointment.serviceAdvisorId;
+      aptData.serviceAdvisorName = newAppointment.serviceAdvisorName;
+    }
 
     // Persist to database first
     try {
