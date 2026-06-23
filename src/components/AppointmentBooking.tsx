@@ -526,9 +526,12 @@ export default function AppointmentBooking({
 
   const saveAppointment = async () => {
     // Create appointment object without ID (will be assigned by database)
+    // Convert date to proper ISO format for database
+    const dateObj = new Date(newAppointment.date! + 'T00:00:00.000Z');
+
     const aptData: any = {
       appointmentNumber: generateAppointmentNumber(),
-      date: newAppointment.date!,
+      date: dateObj,
       time: newAppointment.time!,
       duration: newAppointment.duration!,
       customerId: pickedCustomer?.id || 0,

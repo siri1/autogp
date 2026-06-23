@@ -215,9 +215,16 @@ export async function POST(request: NextRequest) {
       updated = 0;
 
     for (const apt of uniqueItems) {
-      // Ensure date is a DateTime
+      // Ensure date is a DateTime - handle both Date objects and ISO strings
       if (!(apt.date instanceof Date)) {
-        apt.date = new Date(apt.date);
+        // Parse date string: handle both "YYYY-MM-DD" and ISO formats
+        const dateStr = String(apt.date);
+        // If it's just YYYY-MM-DD format, add time component
+        if (dateStr.match(/^\d{4}-\d{2}-\d{2}$/) && !dateStr.includes('T')) {
+          apt.date = new Date(dateStr + 'T00:00:00Z');
+        } else {
+          apt.date = new Date(dateStr);
+        }
       }
 
       // Default enum values if not provided
