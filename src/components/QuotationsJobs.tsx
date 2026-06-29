@@ -52,6 +52,7 @@ import { generateEntriesFromInvoice, type AccountingTransaction } from '@/lib/ch
 import { createGatePass, exportGatePassToPDF } from '@/lib/gate-pass';
 import { validateTransaction } from '@/lib/chart-of-accounts';
 import type { Part } from '@/components/PartsInventory';
+import { SAMPLE_PARTS } from '@/components/PartsInventory';
 import type { MaintenancePack } from '@/lib/maintenance-packs';
 import PartsPickerDialog from '@/components/PartsPickerDialog';
 import LabourPickerDialog from '@/components/LabourPickerDialog';
@@ -80,7 +81,7 @@ export default function QuotationsJobs({
   vehicles = [],
   onCustomersChange,
   onVehiclesChange,
-  parts = [],
+  parts = SAMPLE_PARTS,
   maintenancePacks = [],
   appointments = [],
   quotations: externalQuotations,
