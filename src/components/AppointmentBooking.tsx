@@ -249,6 +249,7 @@ interface AppointmentBookingProps {
   parts?: Part[];
   quotations?: Quotation[];
   onInspectionRequested?: (appointment: Appointment) => void;
+  onViewChange?: (view: string) => void;
   appointmentError?: {
     type: 'DOUBLE_BOOKING' | 'VALIDATION' | 'SERVER_ERROR'
     message: string
@@ -272,6 +273,7 @@ export default function AppointmentBooking({
   parts = [],
   quotations: externalQuotations = [],
   onInspectionRequested,
+  onViewChange,
   appointmentError,
   onAppointmentErrorChange,
 }: AppointmentBookingProps) {
@@ -709,6 +711,9 @@ export default function AppointmentBooking({
       setShowDefectMarking(false);
       setDefectMarkingApt(null);
       alert('✓ Recepção confirmada.\nViatura pronta para orçamentação.');
+
+      // Transition to quotations module after successful reception confirmation
+      onViewChange?.('quotations');
     } catch (e) {
       const errorMessage = e instanceof Error ? e.message : String(e);
       alert(`Erro ao confirmar recepção:\n${errorMessage}`);

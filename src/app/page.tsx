@@ -477,6 +477,7 @@ export default function Home() {
           <AppointmentBooking
             customers={crmCustomers}
             vehicles={sharedVehicles}
+            onViewChange={(view) => setActiveView(view)}
             onCustomersChange={(customers) => {
               setCrmCustomers(customers);
               fetch('/api/crm-customers', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(customers) })
