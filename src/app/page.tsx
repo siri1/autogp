@@ -724,6 +724,7 @@ export default function Home() {
       case 'quotations':
         return (
           <QuotationsJobs
+            appointments={sharedAppointments}
             customers={crmCustomers}
             vehicles={sharedVehicles}
             onCustomersChange={(customers) => {

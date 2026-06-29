@@ -29,6 +29,7 @@ import {
   Calendar,
   Star,
   Search,
+  AlertCircle,
 } from 'lucide-react';
 import { type CRMCustomer, fullName } from '@/lib/crm-data';
 import { type Vehicle } from '@/components/VehicleDatabase';
@@ -64,6 +65,7 @@ interface QuotationsJobsProps {
   onVehiclesChange?: (v: Vehicle[]) => void;
   parts?: Part[];
   maintenancePacks?: MaintenancePack[];
+  appointments?: any[];
   quotations?: Quotation[];
   onQuotationsChange?: (q: Quotation[]) => void;
   jobs?: Job[];
@@ -80,6 +82,7 @@ export default function QuotationsJobs({
   onVehiclesChange,
   parts = [],
   maintenancePacks = [],
+  appointments = [],
   quotations: externalQuotations,
   onQuotationsChange,
   jobs: externalJobs,
@@ -114,6 +117,12 @@ export default function QuotationsJobs({
   const [showJobLabourPicker, setShowJobLabourPicker] = useState(false);
 
   const today = new Date().toISOString().split('T')[0];
+
+  // Filter appointments that need quotations (in quotation workflow stage)
+  const appointmentsForQuotation = appointments.filter(apt =>
+    apt.status === 'ORCAMENTACAO' || apt.status === 'ORCAMENTO_ACEITE'
+  );
+
   const [newQuotation, setNewQuotation] = useState<Partial<Quotation>>({
     date: today,
     validUntil: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
@@ -626,6 +635,44 @@ export default function QuotationsJobs({
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
+              {/* Show appointments awaiting quotations */}
+              {appointmentsForQuotation.map(apt => (
+                <Card key={`apt-${apt.id}`} className="border-orange-200 bg-orange-50">
+                  <CardContent className="p-6">
+                    <div className="flex items-start justify-between">
+                      <div className="flex-1">
+                        <div className="flex items-center gap-3 mb-2">
+                          <span className="font-mono font-semibold text-orange-600">
+                            {apt.appointmentNumber}
+                          </span>
+                          <Badge className="bg-orange-100 text-orange-800">
+                            <AlertCircle className="h-3 w-3 mr-1" />
+                            Awaiting Quotation
+                          </Badge>
+                        </div>
+                        <div className="grid grid-cols-2 gap-4 text-sm">
+                          <div>
+                            <div className="flex items-center gap-2 text-slate-600">
+                              <User className="h-4 w-4" />
+                              <span className="font-semibold">{apt.customerName}</span>
+                            </div>
+                            <div className="flex items-center gap-2 text-slate-600 mt-1">
+                              <Car className="h-4 w-4" />
+                              <span>{apt.vehicleMake} {apt.vehicleModel} ({apt.vehiclePlate})</span>
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-slate-600 text-xs">Service Type</div>
+                            <div className="font-semibold text-slate-800">{apt.serviceType}</div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+
+              {/* Show quotations */}
               {quotations.map(quotation => (
                 <Card key={quotation.id} className="border-slate-200">
                   <CardContent className="p-6">
