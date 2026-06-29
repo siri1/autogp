@@ -64,6 +64,10 @@ export default function CustomerAccountStatus({ customerId }: CustomerAccountSta
   }
 
   const { account } = status;
+  if (!account) {
+    return null;
+  }
+
   const isSuspended = account.accountStatus === 'suspended';
   const isOverdue = account.accountStatus === 'overdue';
 
