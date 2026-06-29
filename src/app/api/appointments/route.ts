@@ -228,7 +228,7 @@ export async function POST(request: NextRequest) {
       }
 
       // Default enum values if not provided
-      if (!apt.status) apt.status = 'PENDING';
+      if (!apt.status) apt.status = 'MARCACAO';
       if (!apt.serviceType) apt.serviceType = 'GENERAL_SERVICE';
       if (!apt.duration) apt.duration = 60;
 
