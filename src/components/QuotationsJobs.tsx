@@ -667,6 +667,40 @@ export default function QuotationsJobs({
                           </div>
                         </div>
                       </div>
+                      <Button
+                        onClick={() => {
+                          resetPicker();
+                          // Find the customer for this appointment
+                          const customer = customers.find(c => c.id === apt.customerId);
+                          if (customer) {
+                            pickCustomer(customer);
+                            // Create a vehicle object from appointment data
+                            const vehicle: Vehicle = {
+                              id: generateSafeId(),
+                              plate: apt.vehiclePlate,
+                              vin: '',
+                              make: apt.vehicleMake,
+                              model: apt.vehicleModel,
+                              year: new Date().getFullYear(),
+                              color: '',
+                              engineType: '',
+                              transmission: '',
+                              currentMileage: apt.mileageOnArrival || 0,
+                              ownerId: customer.id,
+                              ownerName: fullName(customer),
+                              ownerPhone: customer.phone,
+                              ownerEmail: customer.email,
+                              firstRegistered: new Date().toISOString().split('T')[0],
+                            };
+                            pickVehicle(vehicle);
+                          }
+                          setShowNewQuotationDialog(true);
+                        }}
+                        className="ml-4 bg-orange-600 hover:bg-orange-700"
+                      >
+                        <Plus className="h-4 w-4 mr-2" />
+                        Create Quotation
+                      </Button>
                     </div>
                   </CardContent>
                 </Card>
