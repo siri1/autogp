@@ -740,14 +740,9 @@ export default function VehiclesInService({
                           stageVehicles.map(v => (
                             <div
                               key={v.id}
-                              className="p-3 bg-white rounded border border-slate-200 hover:border-orange-400 hover:shadow-md transition-all cursor-pointer"
-                              onClick={() => {
-                                if (stage === 'waiting-for-approval') {
-                                  openApprovalJobCard(v);
-                                }
-                              }}
+                              className="p-3 bg-white rounded border border-slate-200 hover:border-orange-400 hover:shadow-md transition-all"
                             >
-                              <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-start justify-between gap-2 mb-2">
                                 <div className="flex-1 min-w-0">
                                   <p className="font-mono font-semibold text-sm text-slate-900">{v.plate}</p>
                                   <p className="text-xs text-slate-600">{v.make} {v.model}</p>
@@ -755,15 +750,27 @@ export default function VehiclesInService({
                                   <p className="text-xs text-slate-500">{v.technicianName}</p>
                                 </div>
                               </div>
+
                               {v.estimatedCompletion && (
-                                <div className={`text-xs mt-2 pt-2 border-t border-slate-200 ${
+                                <div className={`text-xs pt-2 border-t border-slate-200 mb-2 ${
                                   new Date(v.estimatedCompletion) < new Date() ? 'text-red-600 font-semibold' : 'text-slate-500'
                                 }`}>
                                   Est: {new Date(v.estimatedCompletion).toLocaleDateString('pt-AO', { month: 'short', day: 'numeric' })}
                                 </div>
                               )}
+
+                              {/* Status Selector */}
+                              <div className="pt-2 border-t border-slate-200 mb-2">
+                                <label className="text-xs text-slate-500 block mb-1">Change Status:</label>
+                                <StageSelect value={v.stage} onChange={s => handleStageChange(v.id, s)} />
+                              </div>
+
                               {stage === 'waiting-for-approval' && (
-                                <Button size="sm" className="mt-2 w-full bg-orange-600 hover:bg-orange-700 text-white text-xs">
+                                <Button
+                                  size="sm"
+                                  className="w-full bg-orange-600 hover:bg-orange-700 text-white text-xs"
+                                  onClick={() => openApprovalJobCard(v)}
+                                >
                                   Open Job Card
                                 </Button>
                               )}
