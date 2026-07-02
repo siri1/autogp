@@ -963,6 +963,38 @@ export default function VehiclesInService({
                           <Plus className="h-3.5 w-3.5 mr-1" /> Open Job Card
                         </Button>
                       )}
+                      {r.stage === 'washing' && (
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            const job: Job = {
+                              id: generateSafeId(),
+                              jobNumber: r.jobNumber,
+                              customerId: 0,
+                              customerName: r.ownerName,
+                              vehicleMake: r.make,
+                              vehicleModel: r.model,
+                              vehicleYear: r.year,
+                              vehiclePlate: r.plate,
+                              startDate: r.entryDate,
+                              estimatedCompletionDate: r.estimatedCompletion,
+                              status: 'in-progress',
+                              assignedTechnicianName: r.technicianName,
+                              items: r.pendingJobItems || [],
+                              subtotal: 0,
+                              vatAmount: 0,
+                              total: 0,
+                              notes: r.notes,
+                            };
+                            setCompletionVehicle(r);
+                            setCompletionJob(job);
+                            setShowJobCompletionDialog(true);
+                          }}
+                          className="bg-green-600 hover:bg-green-700 text-white"
+                        >
+                          Complete Job
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 ))}

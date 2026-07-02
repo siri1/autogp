@@ -11,7 +11,8 @@
       "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); print\\('Job 1 invoiceId:', data[0].get\\('invoiceId'\\) if data else 'No jobs'\\)\")",
       "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); print\\(f'Pending jobs: {len\\(data[\\\\\"jobs\\\\\"]\\)}'\\); [print\\(f\\\\\"  - {j['jobNumber']}: {j['customer']['name']} - AOA {j['total']}\\\\\"\\) for j in data['jobs']]\")",
       "Bash(python -c \"import sys, json; data = json.load\\(sys.stdin\\); [print\\(f'{j[\\\\\"jobNumber\\\\\"]}: invoiceId={j.get\\(\\\\\"invoiceId\\\\\"\\)}, status={j.get\\(\\\\\"status\\\\\"\\)}'\\) for j in data]\")",
-      "Bash(pkill -f \"next dev\" 2>/dev/null; sleep 2; npm run dev > /tmp/dev-server.log 2>&1 & *)"
+      "Bash(pkill -f \"next dev\" 2>/dev/null; sleep 2; npm run dev > /tmp/dev-server.log 2>&1 & *)",
+      "Bash(curl -s http://localhost:3000)"
     ],
     "additionalDirectories": [
       "\\tmp"
