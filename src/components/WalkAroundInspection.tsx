@@ -34,6 +34,7 @@ import {
 import { exportInspectionPDF } from '@/lib/inspection-pdf';
 import LabourPickerDialog from '@/components/LabourPickerDialog';
 import PartsPickerDialog from '@/components/PartsPickerDialog';
+import MultiViewVehicleDiagram from '@/components/MultiViewVehicleDiagram';
 
 // ── Car zone polygon definitions (SVG viewBox="-18 0 256 475") ───────────────
 const SAMPLE_TECHNICIANS = [
@@ -1382,12 +1383,10 @@ export default function WalkAroundInspection({
               <p className="text-xs text-slate-500 text-center">
                 🟡 {DAMAGE_SEVERITIES[0].label} &nbsp; 🟠 {DAMAGE_SEVERITIES[1].label} &nbsp; 🔴 {DAMAGE_SEVERITIES[2].label}
               </p>
-              <CarDiagram
+              <MultiViewVehicleDiagram
                 markers={form.damageMarkers ?? []}
                 selectedZone={selectedZone}
                 onZoneClick={handleZoneClick}
-                frontLabel={t.walFront}
-                rearLabel={t.walRear}
               />
               <div className="grid grid-cols-3 gap-1 text-xs text-slate-500">
                 {Object.entries(ZONE_LABELS).map(([k, v]) => {
@@ -1522,13 +1521,11 @@ export default function WalkAroundInspection({
 
               <div>
                 <h4 className="font-semibold text-slate-800 mb-3 text-center">{t.walConditionMap}</h4>
-                <CarDiagram
+                <MultiViewVehicleDiagram
                   markers={viewInspection.damageMarkers}
                   selectedZone={null}
                   onZoneClick={() => {}}
                   readonly
-                  frontLabel={t.walFront}
-                  rearLabel={t.walRear}
                 />
               </div>
             </div>
