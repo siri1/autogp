@@ -347,22 +347,20 @@ export default function VehiclesInService({
     // Close the dialog
     setShowJobCompletionDialog(false);
 
-    // Update vehicle to next stage (waiting-for-collection)
-    // This will trigger invoicing workflow
+    // Remove vehicle from in-service (job is closed and ready for invoicing)
     setRecords(prev =>
-      prev.map(r =>
-        r.id === completionVehicle.id
-          ? { ...r, stage: 'waiting-for-collection', actualCompletionDate: updatedJob.actualCompletionDate }
-          : r
-      )
+      prev.filter(r => r.id !== completionVehicle.id)
     );
 
-    // Show success message
+    // Show success message with next steps
     alert(
-      `✓ Job Completed\n\n` +
+      `✓ Job Completed & Closed\n\n` +
       `Job: ${updatedJob.jobNumber}\n` +
+      `Customer: ${updatedJob.customerName}\n` +
+      `Vehicle: ${updatedJob.vehiclePlate}\n` +
       `Total: ${updatedJob.total.toLocaleString('pt-AO', { style: 'currency', currency: 'AOA' })}\n\n` +
-      `Next: Move to Invoicing module`
+      `✓ Next Step: Create Invoice from Job\n` +
+      `Vehicle removed from In Service`
     );
 
     // Clear state
