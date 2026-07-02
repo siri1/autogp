@@ -770,26 +770,9 @@ export default function QuotationsJobs({
 
                         {quotation.status === 'draft' && (
                           <Button
-                            onClick={() => {
-                              setQuotations(prev =>
-                                prev.map(q =>
-                                  q.id === quotation.id ? { ...q, status: 'sent' as const } : q
-                                )
-                              );
-                            }}
-                            variant="outline"
-                            size="sm"
-                          >
-                            Send
-                          </Button>
-                        )}
-
-                        {quotation.status === 'sent' && (
-                          <Button
                             onClick={() => approveQuotation(quotation.id)}
-                            variant="outline"
                             size="sm"
-                            className="text-green-600"
+                            className="bg-green-600 hover:bg-green-700 text-white"
                           >
                             <CheckCircle className="h-4 w-4 mr-2" />
                             Approve
@@ -798,10 +781,39 @@ export default function QuotationsJobs({
 
                         {quotation.status === 'approved' && (
                           <Button
-                            onClick={() => convertToJob(quotation)}
+                            onClick={() => {
+                              // Create job and move vehicle to in-service
+                              const jobNumber = generateJobNumber(jobs.length);
+                              const job = convertQuotationToJob(quotation, jobNumber, 1, 'Mike Rodriguez');
+
+                              setJobs(prev => [job, ...prev]);
+                              setQuotations(prev => prev.filter(q => q.id !== quotation.id));
+
+                              // Move vehicle to in-service
+                              if (onVehiclesInServiceChange) {
+                                const inServiceVehicle = {
+                                  id: generateSafeId(),
+                                  jobNumber: jobNumber,
+                                  vehiclePlate: quotation.vehiclePlate,
+                                  vehicleMake: quotation.vehicleMake,
+                                  vehicleModel: quotation.vehicleModel,
+                                  customerName: quotation.customerName,
+                                  customerId: quotation.customerId,
+                                  status: 'in-service' as const,
+                                  startDate: new Date().toISOString().split('T')[0],
+                                  estimatedCompletionDate: '',
+                                  assignedTechnicianName: '',
+                                  lastUpdate: new Date().toISOString(),
+                                };
+                                onVehiclesInServiceChange([...vehiclesInService, inServiceVehicle]);
+                              }
+
+                              alert(`✓ Job Created & Vehicle In Service\n\nJob: ${jobNumber}\nVehicle: ${quotation.vehiclePlate}`);
+                            }}
                             size="sm"
+                            className="bg-blue-600 hover:bg-blue-700 text-white"
                           >
-                            <ArrowRight className="h-4 w-4 mr-2" />
+                            <Wrench className="h-4 w-4 mr-2" />
                             Create Job
                           </Button>
                         )}
