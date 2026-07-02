@@ -830,6 +830,39 @@ export default function VehiclesInService({
                                   Open Job Card
                                 </Button>
                               )}
+
+                              {stage === 'washing' && (
+                                <Button
+                                  size="sm"
+                                  className="w-full bg-green-600 hover:bg-green-700 text-white text-xs"
+                                  onClick={() => {
+                                    const job: Job = {
+                                      id: generateSafeId(),
+                                      jobNumber: v.jobNumber,
+                                      customerId: 0,
+                                      customerName: v.ownerName,
+                                      vehicleMake: v.make,
+                                      vehicleModel: v.model,
+                                      vehicleYear: v.year,
+                                      vehiclePlate: v.plate,
+                                      startDate: v.entryDate,
+                                      estimatedCompletionDate: v.estimatedCompletion,
+                                      status: 'in-progress',
+                                      assignedTechnicianName: v.technicianName,
+                                      items: v.pendingJobItems || [],
+                                      subtotal: 0,
+                                      vatAmount: 0,
+                                      total: 0,
+                                      notes: v.notes,
+                                    };
+                                    setCompletionVehicle(v);
+                                    setCompletionJob(job);
+                                    setShowJobCompletionDialog(true);
+                                  }}
+                                >
+                                  Complete Job
+                                </Button>
+                              )}
                             </div>
                           ))
                         )}
