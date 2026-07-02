@@ -39,6 +39,7 @@ import LabourPickerDialog from '@/components/LabourPickerDialog';
 import PartsPickerDialog from '@/components/PartsPickerDialog';
 import ServiceCompletionReview from '@/components/ServiceCompletionReview';
 import JobClosureVerificationModal from '@/components/JobClosureVerificationModal';
+import JobCompletionDialog from '@/components/JobCompletionDialog';
 import { generateSafeId } from '@/lib/id-utils';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -286,6 +287,11 @@ export default function VehiclesInService({
   const [showCompletionReview, setShowCompletionReview] = useState(false);
   const [reviewVehicle, setReviewVehicle] = useState<VehicleInService | null>(null);
 
+  // Job completion dialog - allows adding items, discounts before final completion
+  const [showJobCompletionDialog, setShowJobCompletionDialog] = useState(false);
+  const [completionVehicle, setCompletionVehicle] = useState<VehicleInService | null>(null);
+  const [completionJob, setCompletionJob] = useState<Job | null>(null);
+
   // Job closure modal - shows items before final completion
   const [showJobClosureModal, setShowJobClosureModal] = useState(false);
   const [closingVehicle, setClosingVehicle] = useState<VehicleInService | null>(null);
@@ -295,11 +301,33 @@ export default function VehiclesInService({
   const handleStageChange = (id: number, stage: ServiceStage) => {
     const vehicle = records.find(r => r.id === id);
 
-    // If moving to service completion review, open the review dialog
+    // If moving to service completion review, open the job completion dialog
     if (stage === 'service-completion-review' && vehicle) {
-      setReviewVehicle(vehicle);
-      setShowCompletionReview(true);
-      return; // Don't update stage yet, wait for review approval
+      // Create a job object from vehicle details
+      const job: Job = {
+        id: generateSafeId(),
+        jobNumber: vehicle.jobNumber,
+        customerId: 0,
+        customerName: vehicle.ownerName,
+        vehicleMake: vehicle.make,
+        vehicleModel: vehicle.model,
+        vehicleYear: vehicle.year,
+        vehiclePlate: vehicle.plate,
+        startDate: vehicle.entryDate,
+        estimatedCompletionDate: vehicle.estimatedCompletion,
+        status: 'in-progress',
+        assignedTechnicianName: vehicle.technicianName,
+        items: vehicle.pendingJobItems || [],
+        subtotal: 0,
+        vatAmount: 0,
+        total: 0,
+        notes: vehicle.notes,
+      };
+
+      setCompletionVehicle(vehicle);
+      setCompletionJob(job);
+      setShowJobCompletionDialog(true);
+      return; // Don't update stage yet, wait for completion
     }
 
     // If moving to final collection stage: complete the job and remove from in-service in one transaction
@@ -310,6 +338,36 @@ export default function VehiclesInService({
 
     // Standard stage update for all other transitions
     setRecords(prev => prev.map(r => r.id === id ? { ...r, stage } : r));
+  };
+
+  // Handle job completion from the completion dialog
+  const handleJobCompletion = (updatedJob: Job) => {
+    if (!completionVehicle) return;
+
+    // Close the dialog
+    setShowJobCompletionDialog(false);
+
+    // Update vehicle to next stage (waiting-for-collection)
+    // This will trigger invoicing workflow
+    setRecords(prev =>
+      prev.map(r =>
+        r.id === completionVehicle.id
+          ? { ...r, stage: 'waiting-for-collection', actualCompletionDate: updatedJob.actualCompletionDate }
+          : r
+      )
+    );
+
+    // Show success message
+    alert(
+      `✓ Job Completed\n\n` +
+      `Job: ${updatedJob.jobNumber}\n` +
+      `Total: ${updatedJob.total.toLocaleString('pt-AO', { style: 'currency', currency: 'AOA' })}\n\n` +
+      `Next: Move to Invoicing module`
+    );
+
+    // Clear state
+    setCompletionVehicle(null);
+    setCompletionJob(null);
   };
 
   // Single, atomic handler for the "waiting for collection" transition
@@ -1276,6 +1334,20 @@ export default function VehiclesInService({
             onApprove={handleCompletionReviewApprove}
             onRework={handleCompletionReviewRework}
           />
+
+          {/* Job Completion Dialog - Add items, discounts, finalize job */}
+          {completionJob && (
+            <JobCompletionDialog
+              job={completionJob}
+              isOpen={showJobCompletionDialog}
+              onClose={() => {
+                setShowJobCompletionDialog(false);
+                setCompletionVehicle(null);
+                setCompletionJob(null);
+              }}
+              onConfirm={handleJobCompletion}
+            />
+          )}
         </>
       )}
     </div>
