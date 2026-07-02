@@ -791,19 +791,21 @@ export default function QuotationsJobs({
 
                               // Move vehicle to in-service
                               if (onVehiclesInServiceChange) {
-                                const inServiceVehicle = {
+                                const inServiceVehicle: any = {
                                   id: generateSafeId(),
                                   jobNumber: jobNumber,
-                                  vehiclePlate: quotation.vehiclePlate,
-                                  vehicleMake: quotation.vehicleMake,
-                                  vehicleModel: quotation.vehicleModel,
-                                  customerName: quotation.customerName,
-                                  customerId: quotation.customerId,
-                                  status: 'in-service' as const,
-                                  startDate: new Date().toISOString().split('T')[0],
-                                  estimatedCompletionDate: '',
-                                  assignedTechnicianName: '',
-                                  lastUpdate: new Date().toISOString(),
+                                  plate: quotation.vehiclePlate,
+                                  make: quotation.vehicleMake,
+                                  model: quotation.vehicleModel,
+                                  year: quotation.vehicleYear || new Date().getFullYear(),
+                                  ownerName: quotation.customerName,
+                                  ownerPhone: quotation.customerPhone || '',
+                                  technicianName: 'Mike Rodriguez',
+                                  serviceType: 'General Service',
+                                  stage: 'on-bay' as const,
+                                  entryDate: new Date().toISOString().split('T')[0],
+                                  entryTime: new Date().toTimeString().slice(0, 5),
+                                  estimatedCompletion: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
                                 };
                                 onVehiclesInServiceChange([...vehiclesInService, inServiceVehicle]);
                               }
