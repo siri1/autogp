@@ -73,58 +73,91 @@ export async function POST(
       );
     }
 
-    // Create payment (record the tendered amount, not the invoice total)
-    const payment = await prisma.payment.create({
-      data: {
-        paymentNumber: generatePaymentNumber(),
-        invoiceId: parseInt(id),
-        customerId: invoice.customerId,
-        amount: invoiceTotal,
-        paymentDate: new Date(paymentDate),
-        method,
-        reference: reference || null,
-        receiptNumber: generateReceiptNumber(),
-        notes: null
-      }
-    });
+    // Atomic transaction: payment + balance update + aged debt reconciliation
+    const result = await prisma.$transaction(async (tx) => {
+      const paymentNumber = generatePaymentNumber();
+      const receiptNumber = generateReceiptNumber();
 
-    // Create payment allocation
-    await prisma.paymentAllocation.create({
-      data: {
-        paymentId: payment.id,
-        invoiceId: parseInt(id),
-        jobId: invoice.job.id,
-        amount: invoiceTotal
-      }
-    });
+      // 1. Create payment
+      const payment = await tx.payment.create({
+        data: {
+          paymentNumber,
+          invoiceId: parseInt(id),
+          customerId: invoice.customerId,
+          amount: invoiceTotal,
+          paymentDate: new Date(paymentDate),
+          method,
+          reference: reference || null,
+          receiptNumber,
+          notes: null
+        }
+      });
 
-    // Update invoice status to PAID
-    const updatedInvoice = await prisma.invoice.update({
-      where: { id: parseInt(id) },
-      data: {
-        status: 'PAID',
-        paidAt: new Date(),
-        paymentMethod: method,
-        paymentReference: reference || null
-      }
-    });
+      // 2. Create payment allocation
+      await tx.paymentAllocation.create({
+        data: {
+          paymentId: payment.id,
+          invoiceId: parseInt(id),
+          jobId: invoice.job.id,
+          amount: invoiceTotal
+        }
+      });
 
-    // Update job status to PAID
-    await prisma.job.update({
-      where: { id: invoice.job.id },
-      data: {
-        cardStatus: 'PAID',
-        paymentStatus: 'paid'
+      // 3. Update invoice status to PAID
+      const updatedInvoice = await tx.invoice.update({
+        where: { id: parseInt(id) },
+        data: {
+          status: 'PAID',
+          paidAt: new Date(),
+          paymentMethod: method,
+          paymentReference: reference || null
+        }
+      });
+
+      // 4. Update job status to PAID
+      await tx.job.update({
+        where: { id: invoice.job.id },
+        data: {
+          cardStatus: 'PAID',
+          paymentStatus: 'paid'
+        }
+      });
+
+      // 5. Decrement customer balance (reverse the charge posted to account)
+      await tx.customer.update({
+        where: { id: invoice.customerId },
+        data: {
+          currentBalance: {
+            decrement: invoiceTotal
+          }
+        }
+      });
+
+      // 6. Update AgedDebt status to SETTLED
+      const agedDebt = await tx.agedDebt.findUnique({
+        where: { invoiceId: parseInt(id) }
+      });
+
+      if (agedDebt) {
+        await tx.agedDebt.update({
+          where: { id: agedDebt.id },
+          data: {
+            status: 'SETTLED'
+          }
+        });
       }
+
+      return { payment, updatedInvoice, receiptNumber };
     });
 
     await prisma.$disconnect();
 
     return NextResponse.json({
       success: true,
-      payment,
-      receiptNumber: payment.receiptNumber,
-      invoiceStatus: 'PAID'
+      payment: result.payment,
+      receiptNumber: result.receiptNumber,
+      invoiceStatus: 'PAID',
+      newCustomerBalance: Number(invoice.customer.currentBalance) - invoiceTotal
     }, { status: 201 });
   } catch (e) {
     const errorMsg = e instanceof Error ? e.message : String(e);

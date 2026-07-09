@@ -423,9 +423,22 @@ export async function registarPagamento(
       throw new Error(`No invoice found for appointment ${appointmentId}`);
     }
 
-    // Create Payment in transaction
+    // Create Payment in transaction with balance sync
     const payment = await prisma.$transaction(async (tx) => {
       const invoiceId = appointment.jobCard!.invoiceId!;
+
+      // Fetch invoice to get total for balance update
+      const invoice = await tx.invoice.findUnique({
+        where: { id: invoiceId }
+      });
+
+      if (!invoice) {
+        throw new Error(`Invoice ${invoiceId} not found`);
+      }
+
+      const invoiceTotal = Number(invoice.total);
+
+      // 1. Create payment
       const payment = await tx.payment.create({
         data: {
           paymentNumber: `PAY-${Date.now()}-${appointmentId}`,
@@ -439,7 +452,7 @@ export async function registarPagamento(
         },
       });
 
-      // Update invoice status
+      // 2. Update invoice status
       await tx.invoice.update({
         where: { id: invoiceId },
         data: {
@@ -450,11 +463,35 @@ export async function registarPagamento(
         },
       });
 
-      // Update appointment status
+      // 3. Update appointment status
       await tx.appointment.update({
         where: { id: appointmentId },
         data: { status: AppointmentStatus.PAGO },
       });
+
+      // 4. Decrement customer balance
+      await tx.customer.update({
+        where: { id: appointment.customerId },
+        data: {
+          currentBalance: {
+            decrement: invoiceTotal
+          }
+        }
+      });
+
+      // 5. Update AgedDebt status to SETTLED
+      const agedDebt = await tx.agedDebt.findUnique({
+        where: { invoiceId: invoiceId }
+      });
+
+      if (agedDebt) {
+        await tx.agedDebt.update({
+          where: { id: agedDebt.id },
+          data: {
+            status: 'SETTLED'
+          }
+        });
+      }
 
       return payment;
     });
