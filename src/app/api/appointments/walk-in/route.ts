@@ -57,6 +57,24 @@ export async function POST(request: NextRequest) {
 
     const prisma = createPrisma();
 
+    // Ensure a walk-in customer exists for anonymous customers
+    let walkInCustomer = await prisma.customer.findFirst({
+      where: { name: 'Walk-in Customer' }
+    });
+
+    if (!walkInCustomer) {
+      walkInCustomer = await prisma.customer.create({
+        data: {
+          name: 'Walk-in Customer',
+          email: `walkin+${Date.now()}@autogp.ao`,
+          status: 'Active',
+          revenue: 0,
+          orders: 0,
+          customerType: 'CASH'
+        }
+      });
+    }
+
     // Check for existing active appointment for same vehicle today
     const today = new Date();
     const tomorrow = new Date(today);
@@ -104,7 +122,7 @@ export async function POST(request: NextRequest) {
         date: now,
         time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
         duration: body.description?.toLowerCase().includes('major') ? 240 : 120,
-        customerId: 0, // Walk-in: no customer in system yet
+        customerId: walkInCustomer.id,
         customerName: body.customerName,
         customerPhone: body.customerPhone,
         customerEmail: body.customerEmail || null,

@@ -511,3 +511,147 @@ export async function registarPagamento(
     await prisma.$disconnect();
   }
 }
+
+/**
+ * Phase 7: Cancel Appointment (Safety)
+ *
+ * Transition: Any status → CANCELADO
+ * Cascade: Cancels quotation, job, invoice; reverses balance if needed
+ */
+export async function cancelarAgendamento(
+  appointmentId: number,
+  reason?: string,
+  cancelledBy?: string
+): Promise<{ success: boolean; message: string; cleanupSummary?: any }> {
+  const prisma = createPrisma();
+
+  try {
+    const appointment = await prisma.appointment.findUnique({
+      where: { id: appointmentId },
+      select: {
+        id: true,
+        status: true,
+        appointmentNumber: true,
+        jobCard: { select: { id: true, invoiceId: true, customerId: true, total: true } },
+        quotation: { select: { id: true } }
+      }
+    });
+
+    if (!appointment) {
+      throw new Error(`Appointment ${appointmentId} not found`);
+    }
+
+    // Allow cancellation from any non-terminal status
+    const terminalStatuses = [AppointmentStatus.CANCELADO, AppointmentStatus.PAGO];
+    if (terminalStatuses.includes(appointment.status as any)) {
+      throw new Error(
+        `Cannot cancel appointment in ${appointment.status} status. ` +
+        `Only active appointments can be cancelled.`
+      );
+    }
+
+    const cancellationReason = reason || 'Cancelled by user';
+    const actor = cancelledBy || 'System';
+
+    // Atomic transaction: cancel all linked records
+    const result = await prisma.$transaction(async (tx) => {
+      // 1. Update appointment to CANCELADO
+      await tx.appointment.update({
+        where: { id: appointmentId },
+        data: {
+          status: AppointmentStatus.CANCELADO,
+          completedAt: new Date()
+        }
+      });
+
+      let cleanupSummary = {
+        appointmentCancelled: true,
+        quotationCancelled: false,
+        jobCancelled: false,
+        invoiceCancelled: false,
+        balanceReversed: false
+      };
+
+      // 2. Cancel quotation if linked
+      if (appointment.quotation) {
+        await tx.quotation.update({
+          where: { id: appointment.quotation.id },
+          data: { status: 'cancelled' }
+        });
+        cleanupSummary.quotationCancelled = true;
+      }
+
+      // 3. Handle job and invoice cascade
+      if (appointment.jobCard) {
+        const job = appointment.jobCard;
+
+        // If invoice exists, cancel it and reverse balance if needed
+        if (job.invoiceId) {
+          const invoice = await tx.invoice.findUnique({
+            where: { id: job.invoiceId }
+          });
+
+          if (invoice) {
+            await tx.invoice.update({
+              where: { id: job.invoiceId },
+              data: { status: 'CANCELLED' }
+            });
+            cleanupSummary.invoiceCancelled = true;
+
+            // Reverse customer balance if posted to account
+            if (invoice.status === 'POSTED_TO_ACCOUNT') {
+              await tx.customer.update({
+                where: { id: job.customerId },
+                data: {
+                  currentBalance: {
+                    decrement: Number(job.total)
+                  }
+                }
+              });
+              cleanupSummary.balanceReversed = true;
+            }
+
+            // Mark aged debt as settled (not outstanding)
+            const agedDebt = await tx.agedDebt.findUnique({
+              where: { invoiceId: job.invoiceId }
+            });
+            if (agedDebt) {
+              await tx.agedDebt.update({
+                where: { id: agedDebt.id },
+                data: { status: 'SETTLED' }
+              });
+            }
+          }
+        }
+
+        // Cancel job
+        await tx.job.update({
+          where: { id: job.id },
+          data: {
+            status: 'cancelled',
+            notes: `[CANCELLED by ${actor}]: ${cancellationReason}`
+          }
+        });
+        cleanupSummary.jobCancelled = true;
+      }
+
+      return cleanupSummary;
+    });
+
+    revalidatePath('/marcacoes');
+    revalidatePath('/in-service');
+    revalidatePath('/faturacao');
+
+    return {
+      success: true,
+      message: `Appointment ${appointment.appointmentNumber} cancelled successfully`,
+      cleanupSummary: result
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('[appointmentActions] cancelarAgendamento error:', message);
+    throw new Error(`Erro ao cancelar agendamento: ${message}`);
+  } finally {
+    await prisma.$disconnect();
+  }
+}
