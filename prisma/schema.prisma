@@ -1,6 +1,7 @@
 generator client {
-  provider = "prisma-client-js"
-  output   = "../src/generated/prisma/client"
+  provider        = "prisma-client-js"
+  output          = "../src/generated/prisma/client"
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
@@ -14,6 +15,22 @@ enum UserRole {
   RECEPTIONIST
   CASHIER
   PARTS_CONTROLLER
+}
+
+enum ClockingStatus {
+  OPEN
+  CLOSED
+}
+
+enum MechanicSpecialisation {
+  GENERAL
+  ELECTRICAL
+  ENGINE
+  BODYWORK
+  TRANSMISSION
+  SUSPENSION
+  BRAKES
+  DIAGNOSTICS
 }
 
 enum JobCardStatus {
@@ -65,6 +82,21 @@ model User {
   // Appointment relationships
   technicianAppointments Appointment[] @relation("AppointmentTechnician")
   advisorAppointments    Appointment[] @relation("AppointmentAdvisor")
+
+  // Clocking relationships
+  mechanicProfile MechanicProfile?
+  clockingEntries ClockEntry[]     @relation("MechanicClocking")
+}
+
+model MechanicProfile {
+  id              Int                      @id @default(autoincrement())
+  userId          Int                      @unique
+  user            User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  specialisations MechanicSpecialisation[] @default([])
+  photoUrl        String?
+  active          Boolean                  @default(true)
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
 }
 
 model Customer {
@@ -173,15 +205,15 @@ enum QuotationStatus {
 
 enum AppointmentStatus {
   // Canonical workflow states (Portuguese automotive terminology)
-  MARCACAO              // Booking created, awaiting reception
-  RECEPCAO_CONFIRMADA   // Reception confirmed with damage/km/fuel captured
-  ORCAMENTACAO          // In quotation queue
-  ORCAMENTO_ACEITE      // Customer accepted quotation
-  ORDEM_SERVICO         // Job card created, work authorized
-  TRABALHO_CONCLUIDO    // Work finished, awaiting invoice
-  FATURADO              // Invoice issued
-  PAGO                  // Payment received
-  CANCELADO             // Booking cancelled or no-show
+  MARCACAO // Booking created, awaiting reception
+  RECEPCAO_CONFIRMADA // Reception confirmed with damage/km/fuel captured
+  ORCAMENTACAO // In quotation queue
+  ORCAMENTO_ACEITE // Customer accepted quotation
+  ORDEM_SERVICO // Job card created, work authorized
+  TRABALHO_CONCLUIDO // Work finished, awaiting invoice
+  FATURADO // Invoice issued
+  PAGO // Payment received
+  CANCELADO // Booking cancelled or no-show
 }
 
 enum ServiceType {
@@ -257,6 +289,10 @@ model Job {
 
   // Appointment relationship (back-reference)
   appointment Appointment?
+
+  // Clocking relationships
+  clockingEntries ClockEntry[]
+  timeCharges     TimeCharge[] @relation("TimeCharges")
 }
 
 model Invoice {
@@ -407,6 +443,9 @@ model Vehicle {
   firstRegistered String
   notes           String?
   appointments    Appointment[]
+
+  // Clocking relationships
+  clockingEntries ClockEntry[]
 }
 
 model VehicleInspection {
@@ -514,28 +553,36 @@ model PartsQuote {
 }
 
 model ClockEntry {
-  id             Int       @id @default(autoincrement())
-  jobId          Int
-  jobNumber      String
-  technicianId   Int
-  technicianName String
-  vehiclePlate   String
-  clockInTime    DateTime
-  clockOutTime   DateTime?
-  totalMinutes   Int?
-  status         String    @default("clocked-in")
-  notes          String?
-  frtHours       Float     @default(0)
-  actualHours    Float?
-  overageHours   Float?
-  activities     Json      @default("[]")
-  createdAt      DateTime  @default(now())
+  id           Int            @id @default(autoincrement())
+  jobId        Int
+  job          Job            @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  mechanicId   Int
+  mechanic     User           @relation("MechanicClocking", fields: [mechanicId], references: [id])
+  vehicleId    Int
+  vehicle      Vehicle        @relation(fields: [vehicleId], references: [id])
+  clockInTime  DateTime
+  clockOutTime DateTime?
+  totalMinutes Int?
+  status       ClockingStatus @default(OPEN)
+  notes        String?
+  frtHours     Float          @default(0)
+  actualHours  Float?
+  overageHours Float?
+  activities   TimeActivity[]
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  timeCharges  TimeCharge[]
+
+  @@unique([mechanicId], where: { status: "OPEN" })
+  @@index([jobId])
+  @@index([vehicleId])
 }
 
 model TimeActivity {
-  id              Int       @id @default(autoincrement())
+  id              Int        @id @default(autoincrement())
   clockEntryId    Int
-  activityType    String    @default("labour")
+  clockEntry      ClockEntry @relation(fields: [clockEntryId], references: [id], onDelete: Cascade)
+  activityType    String     @default("labour")
   description     String
   startTime       DateTime
   endTime         DateTime?
@@ -545,17 +592,24 @@ model TimeActivity {
   quantity        Float?
   costPerUnit     Float?
   totalCost       Float?
-  createdAt       DateTime  @default(now())
+  createdAt       DateTime   @default(now())
+
+  @@index([clockEntryId])
 }
 
 model TimeCharge {
-  id           Int      @id @default(autoincrement())
+  id           Int         @id @default(autoincrement())
   jobId        Int
+  job          Job         @relation("TimeCharges", fields: [jobId], references: [id], onDelete: Cascade)
   clockEntryId Int?
+  clockEntry   ClockEntry? @relation(fields: [clockEntryId], references: [id], onDelete: SetNull)
   chargeType   String
   hours        Float?
   rate         Float?
   totalAmount  Float
   description  String
-  createdAt    DateTime @default(now())
+  createdAt    DateTime    @default(now())
+
+  @@index([jobId])
+  @@index([clockEntryId])
 }

@@ -1,3 +1,27 @@
+-- CreateEnum UserRole
+CREATE TYPE "UserRole" AS ENUM ('ADMIN', 'SERVICE_ADVISOR', 'TECHNICIAN', 'RECEPTIONIST', 'CASHIER', 'PARTS_CONTROLLER');
+
+-- CreateTable User
+CREATE TABLE "User" (
+    "id" SERIAL NOT NULL,
+    "name" TEXT NOT NULL,
+    "email" TEXT NOT NULL,
+    "password" TEXT NOT NULL,
+    "role" "UserRole" NOT NULL DEFAULT 'TECHNICIAN',
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "employeeNumber" TEXT,
+    "phone" TEXT,
+    "avatar" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "User_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateIndex
+CREATE UNIQUE INDEX "User_email_key" ON "User"("email");
+CREATE UNIQUE INDEX "User_employeeNumber_key" ON "User"("employeeNumber");
+
 -- CreateTable
 CREATE TABLE "Customer" (
     "id" SERIAL NOT NULL,
