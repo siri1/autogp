@@ -403,6 +403,7 @@ export async function registarPagamento(
       select: {
         id: true,
         status: true,
+        customerId: true,
         jobCard: { select: { id: true, invoiceId: true } },
       },
     });
@@ -429,8 +430,8 @@ export async function registarPagamento(
         data: {
           paymentNumber: `PAY-${Date.now()}-${appointmentId}`,
           invoiceId: invoiceId,
-          customerId: appointment.id, // Note: This should be customerId, not appointmentId
-          amount: amount.toString(), // Store as Decimal string
+          customerId: appointment.customerId,
+          amount: amount,
           paymentDate: new Date(),
           method,
           reference: reference || null,
