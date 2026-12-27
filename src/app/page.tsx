@@ -1,8 +1,11 @@
 "use client";
 
 import { useState, useEffect } from 'react';
+import { Toaster } from 'sonner';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
+import { loadAppointments, loadJobs } from '@/lib/load-records';
+import AutolineDesk from '@/components/AutolineDesk';
 import LoginPage from '@/components/LoginPage';
 import UserPermissions from '@/components/UserPermissions';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
@@ -55,7 +58,7 @@ import CRM from '@/components/CRM';
 import WorkflowView from '@/components/WorkflowView';
 import MaintenancePacks from '@/components/MaintenancePacks';
 import WalkAroundInspection from '@/components/WalkAroundInspection';
-import ClockingSystem from '@/components/ClockingSystem';
+import MechanicBoard from '@/components/clocking/MechanicBoard';
 import InvoicingWorkflow from '@/components/InvoicingWorkflow';
 import ReportingModule from '@/components/ReportingModule';
 import TenantManagement from '@/components/TenantManagement';
@@ -106,8 +109,10 @@ const MENU_ITEMS: MenuItem[] = [
   { id: 'invoicing',      labelKey: 'navInvoicing',     descKey: 'navInvoicingDesc',     icon: DollarSign,    group: 'Fulfillment' },
 
   // ── Analytics ──────────────────────────────────────────────────────
-  { id: 'kpis',         labelKey: 'navKpis',         descKey: 'navKpisDesc',         icon: BarChart3,     group: 'Analytics' },
+  { id: 'analytics',    labelKey: 'navAnalytics',    descKey: 'navAnalyticsDesc',    icon: BarChart3,     group: 'Analytics' },
+  { id: 'kpis',         labelKey: 'navKpis',         descKey: 'navKpisDesc',         icon: BarChart3 },
   { id: 'reporting',    labelKey: 'navReporting',    descKey: 'navReportingDesc',    icon: FileBarChart },
+  { id: 'aftersales',   labelKey: 'navAftersales',   descKey: 'navAftersalesDesc',   icon: ClipboardList },
   { id: 'accounting',   labelKey: 'navAccounting',   descKey: 'navAccountingDesc',   icon: BookOpen },
 
   // ── CRM ───────────────────────────────────────────────────────────
@@ -168,9 +173,9 @@ export default function Home() {
         fetch('/api/parts').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
         fetch('/api/maintenance-packs').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
         fetch('/api/inspections').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
-        fetch('/api/jobs').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
+        loadJobs().catch(e => { console.error(e); return []; }),
         fetch('/api/quotations').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
-        fetch('/api/appointments').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
+        loadAppointments().catch(e => { console.error(e); return []; }),
         fetch('/api/vehicles-in-service').then(r => r.json()).then(d => Array.isArray(d) ? d : []).catch(() => []),
       ]);
       setCrmCustomers(customers ?? []);
@@ -187,10 +192,12 @@ export default function Home() {
     }
   };
 
+  // Reload on every screen change, so a screen never saves back a stale copy
+  // of stock or jobs that another screen has changed.
   useEffect(() => {
     fetchCustomers();
     fetchAllData();
-  }, []);
+  }, [activeView]);
 
   // Gate: show login page if not authenticated (after all hooks)
   if (!user) return <LoginPage />;
@@ -626,23 +633,13 @@ export default function Home() {
 
       case 'clocking':
         return (
-          <ClockingSystem
-            vehiclesInService={sharedVehiclesInService}
-            jobs={sharedJobs}
-            quotations={sharedQuotations}
-            onClockingData={(clockingData) => {
-              // Save clocking data - future integration with invoice
-              console.log('Clocking data:', clockingData);
-              fetch('/api/clocking', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(clockingData),
-              })
-                .then(r => r.json())
-                .then(data => console.log('Clocking saved:', data))
-                .catch(e => console.error('Clocking save failed:', e));
-            }}
-          />
+          <div className="space-y-6">
+            <div>
+              <h1 className="text-3xl font-bold dark:text-white">{t.navClocking}</h1>
+              <p className="text-gray-600 dark:text-gray-400 mt-2">Real-time mechanic status monitoring</p>
+            </div>
+            <MechanicBoard refreshInterval={5000} />
+          </div>
         );
 
       case 'customers':
@@ -689,8 +686,9 @@ export default function Home() {
             jobs={sharedJobs}
             onJobCreated={job => setSharedJobs(prev => [job, ...prev])}
             onJobCompleted={(completedJob) => {
-              const updatedInService = sharedVehiclesInService.filter(v => v.jobNumber !== completedJob.jobNumber);
-              setSharedVehiclesInService(updatedInService);
+              // Job completion is already handled by VehiclesInService component
+              // (vehicle is transitioned to 'completed' stage, not removed)
+              // This callback is here for potential future use (e.g., logging, analytics)
             }}
             existingJobsCount={sharedJobs.length}
           />
@@ -702,7 +700,8 @@ export default function Home() {
             parts={sharedParts}
             onPartsChange={(parts) => {
               setSharedParts(parts);
-              fetch('/api/parts', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(parts) });
+              fetch('/api/parts', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(parts) })
+                .then(async r => { if (!r.ok) alert('Parts not saved: ' + (await r.json()).error); });
             }}
           />
         );
@@ -717,6 +716,9 @@ export default function Home() {
             }}
           />
         );
+
+      case 'aftersales':
+        return <AutolineDesk />;
 
       case 'kpis':
         return <WorkshopKPIs />;
@@ -904,6 +906,8 @@ export default function Home() {
         </div>
       </div>
 
+      {/* Toast Notifications */}
+      <Toaster position="top-right" richColors />
     </div>
   );
 }

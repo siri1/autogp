@@ -6,29 +6,31 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Download } from 'lucide-react';
 import {
-  SAMPLE_TRANSACTIONS,
-  SAMPLE_INVOICES,
   generateProfitLossReport,
   generateBalanceSheetReport,
   computeARAging,
   type ProfitLossReport,
   type BalanceSheetReport,
   type ARAgingBucket,
+  type Invoice,
 } from '@/lib/chart-of-accounts';
+import type { LedgerTransaction } from '@/hooks/useAccounting';
 
 const fmt = (n: number) => `AOA ${n.toLocaleString('pt-AO')}`;
 
 type ReportTab = 'pl' | 'bs' | 'aging';
 
-export default function FinancialReports() {
+export default function FinancialReports({ transactions, invoices }: { transactions: LedgerTransaction[]; invoices: Invoice[] }) {
   const { t } = useLanguage();
   const [tab, setTab] = useState<ReportTab>('pl');
-  const [fromDate, setFromDate] = useState('2026-01-01');
-  const [toDate, setToDate] = useState('2026-12-31');
+  const year = new Date().getFullYear();
+  const [fromDate, setFromDate] = useState(`${year}-01-01`);
+  const [toDate, setToDate] = useState(`${year}-12-31`);
 
-  const plReport: ProfitLossReport = generateProfitLossReport(SAMPLE_TRANSACTIONS, fromDate, toDate);
-  const bsReport: BalanceSheetReport = generateBalanceSheetReport(SAMPLE_TRANSACTIONS, toDate);
-  const aging: ARAgingBucket[] = computeARAging(SAMPLE_INVOICES);
+  // closing entries move profit to equity; they are not trading
+  const plReport: ProfitLossReport = generateProfitLossReport(transactions.filter(x => !x.closing), fromDate, toDate);
+  const bsReport: BalanceSheetReport = generateBalanceSheetReport(transactions, toDate);
+  const aging: ARAgingBucket[] = computeARAging(invoices);
 
   const exportCSV = (filename: string, headers: string[], rows: (string | number)[][]) => {
     const csv = [headers, ...rows].map(r => r.join(',')).join('\n');
@@ -83,9 +85,11 @@ export default function FinancialReports() {
             <input type="date" value={toDate} onChange={e => setToDate(e.target.value)}
               className="border rounded-lg px-3 py-1.5 text-sm" />
           </div>
-          <Button variant="outline" size="sm" onClick={tab === 'pl' ? exportPL : undefined}>
-            <Download className="h-4 w-4 mr-2" />Export CSV
-          </Button>
+          {tab === 'pl' && (
+            <Button variant="outline" size="sm" onClick={exportPL}>
+              <Download className="h-4 w-4 mr-2" />Export CSV
+            </Button>
+          )}
         </div>
       )}
 

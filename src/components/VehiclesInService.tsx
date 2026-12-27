@@ -52,7 +52,8 @@ export type ServiceStage =
   | 'service-completion-review'
   | 'quality-control'
   | 'washing'
-  | 'waiting-for-collection';
+  | 'waiting-for-collection'
+  | 'completed';
 
 export interface VehicleInService {
   id: number;
@@ -88,6 +89,7 @@ const STAGE_DEFS: { value: ServiceStage; color: string; bg: string; Icon: any }[
   { value: 'quality-control',       color: 'text-purple-700', bg: 'bg-purple-100', Icon: ShieldCheck },
   { value: 'washing',               color: 'text-cyan-700',   bg: 'bg-cyan-100',   Icon: Droplets },
   { value: 'waiting-for-collection',color: 'text-green-700',  bg: 'bg-green-100',  Icon: PackageCheck },
+  { value: 'completed',             color: 'text-emerald-700', bg: 'bg-emerald-100', Icon: CheckCircle2 },
 ];
 
 const stageDefMap = Object.fromEntries(STAGE_DEFS.map(s => [s.value, s])) as Record<ServiceStage, typeof STAGE_DEFS[0]>;
@@ -182,6 +184,7 @@ function useStageLabel(stage: ServiceStage) {
     'quality-control': t.visQualityControl,
     'washing': t.visWashing,
     'waiting-for-collection': t.visWaitingCollection,
+    'completed': 'Completed',
   };
   return labels[stage];
 }
@@ -190,7 +193,8 @@ function useStageLabel(stage: ServiceStage) {
 
 function StageBadge({ stage }: { stage: ServiceStage | string | undefined | null }) {
   const cfg = stage ? stageDefMap[stage as ServiceStage] : null;
-  const label = stage ? useStageLabel(stage as ServiceStage) : 'Unknown';
+  const stageLabel = useStageLabel(stage as ServiceStage);
+  const label = stage ? stageLabel : 'Unknown';
   if (!cfg) {
     return (
       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-700">
@@ -219,6 +223,7 @@ function StageSelect({ value, onChange }: { value: ServiceStage; onChange: (s: S
     { value: 'quality-control', label: t.visQualityControl },
     { value: 'washing', label: t.visWashing },
     { value: 'waiting-for-collection', label: t.visWaitingCollection },
+    { value: 'completed', label: 'Completed' },
   ];
   return (
     <select
@@ -382,10 +387,24 @@ export default function VehiclesInService({
       const results = await checkResponse.json();
       setClosureCheckResults(results);
 
-      if (results.blockers && results.blockers.length > 0) {
-        alert(`Cannot close job:\n\n${results.blockers.map((b: string) => `• ${b}`).join('\n')}`);
+      if (!checkResponse.ok || (results.blockers && results.blockers.length > 0)) {
+        const blockerList = results.blockers?.length > 0
+          ? results.blockers.map((b: string) => `• ${b}`).join('\n')
+          : `• ${results.error || `HTTP ${checkResponse.status}: ${checkResponse.statusText}`}`;
+        alert(`Cannot finalize job at this time:\n\n${blockerList}\n\nPlease resolve these issues before attempting closure.`);
         setClosureCheckLoading(false);
         return;
+      }
+
+      // If there are warnings, show them but allow user to proceed
+      if (results.warnings && results.warnings.length > 0) {
+        const proceed = confirm(
+          `Warnings before closure:\n\n${results.warnings.map((w: string) => `• ${w}`).join('\n')}\n\nDo you want to continue?`
+        );
+        if (!proceed) {
+          setClosureCheckLoading(false);
+          return;
+        }
       }
 
       // Open the closure modal to review items before final completion
@@ -393,7 +412,7 @@ export default function VehiclesInService({
       setShowJobClosureModal(true);
     } catch (err) {
       console.error('Closure check error:', err);
-      alert(`Failed to validate job closure: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      alert(`Failed to validate job closure: ${err instanceof Error ? err.message : 'Unknown error'}\n\nCheck browser console for details.`);
     } finally {
       setClosureCheckLoading(false);
     }
@@ -467,8 +486,12 @@ export default function VehiclesInService({
       // 2. Build completion data for local state (matchingJob is optional)
       const completionData = buildCompletionData(vehicle, matchingJob || undefined);
 
-      // 3. Update local state - remove vehicle from in-service
-      setRecords(prev => prev.filter(r => r.id !== vehicle.id));
+      // 3. Update local state - transition to completed stage instead of removing
+      setRecords(prev => prev.map(r =>
+        r.id === vehicle.id
+          ? { ...r, stage: 'completed' }
+          : r
+      ));
 
       // 4. Notify parent with completion data including invoice info
       onJobCompleted?.({
@@ -478,15 +501,15 @@ export default function VehiclesInService({
       });
 
       alert(`✓ Ordem de trabalho ${vehicle.jobNumber} encerrada com sucesso!\nFatura: ${data.invoice?.invoiceNumber}`);
-
-      // Close modal after successful completion
-      setShowJobClosureModal(false);
-      setClosingVehicle(null);
-      setClosureCheckResults(null);
     } catch (err) {
       console.error('Error completing job:', err);
       const errorMsg = err instanceof Error ? err.message : 'Unknown error';
       alert(`Erro ao encerrar a ordem de trabalho:\n\n${errorMsg}\n\nVerifique os registos da browser console para mais detalhes.`);
+    } finally {
+      // Clear state after completion (success or failure)
+      setShowJobClosureModal(false);
+      setClosingVehicle(null);
+      setClosureCheckResults(null);
     }
   };
 
@@ -603,12 +626,12 @@ export default function VehiclesInService({
   const filtered = records.filter(r => {
     const q = search.toLowerCase();
     const matchesSearch =
-      r.plate.toLowerCase().includes(q) ||
-      r.make.toLowerCase().includes(q) ||
-      r.model.toLowerCase().includes(q) ||
-      r.ownerName.toLowerCase().includes(q) ||
-      r.technicianName.toLowerCase().includes(q) ||
-      r.jobNumber.toLowerCase().includes(q);
+      (r.plate ?? '').toLowerCase().includes(q) ||
+      (r.make ?? '').toLowerCase().includes(q) ||
+      (r.model ?? '').toLowerCase().includes(q) ||
+      (r.ownerName ?? '').toLowerCase().includes(q) ||
+      (r.technicianName ?? '').toLowerCase().includes(q) ||
+      (r.jobNumber ?? '').toLowerCase().includes(q);
     const matchesStage = stageFilter === 'all' || r.stage === stageFilter;
     return matchesSearch && matchesStage;
   });
@@ -668,6 +691,7 @@ export default function VehiclesInService({
     'quality-control': t.visQualityControl,
     'washing': t.visWashing,
     'waiting-for-collection': t.visWaitingCollection,
+    'completed': 'Completed',
   };
 
   // Stage summary counts
@@ -769,15 +793,17 @@ export default function VehiclesInService({
             // ── Kanban Board ──
             <div className="p-4">
               <div className="flex gap-4 overflow-x-auto pb-4">
-                {(['waiting-for-walkaround', 'waiting-for-approval', 'on-bay', 'diagnosis', 'quality-control', 'washing', 'waiting-for-collection'] as const).map(stage => {
+                {(['waiting-for-walkaround', 'waiting-for-approval', 'on-bay', 'diagnosis', 'service-completion-review', 'quality-control', 'washing', 'waiting-for-collection', 'completed'] as const).map(stage => {
                   const stageLabel: Record<typeof stage, string> = {
                     'waiting-for-walkaround': t.visWaitingWalkaround,
                     'waiting-for-approval': t.visWaitingApproval,
                     'on-bay': t.visOnBay,
                     'diagnosis': t.visDiagnosis,
+                    'service-completion-review': 'Service Review',
                     'quality-control': t.visQualityControl,
                     'washing': t.visWashing,
                     'waiting-for-collection': t.visWaitingCollection,
+                    'completed': 'Completed',
                   };
                   const stageVehicles = sorted.filter(v => v.stage === stage);
                   return (
@@ -863,6 +889,17 @@ export default function VehiclesInService({
                                   Complete Job
                                 </Button>
                               )}
+
+                              {stage === 'waiting-for-collection' && (
+                                <Button
+                                  size="sm"
+                                  className="w-full bg-purple-600 hover:bg-purple-700 text-white text-xs disabled:opacity-50 disabled:cursor-not-allowed"
+                                  disabled={closureCheckLoading}
+                                  onClick={() => handleCollectionTransition(v)}
+                                >
+                                  ✓ Finalize Job
+                                </Button>
+                              )}
                             </div>
                           ))
                         )}
@@ -943,8 +980,8 @@ export default function VehiclesInService({
                       </div>
                     </td>
                     <td className="px-3 py-3 whitespace-nowrap">
-                      <div className={`flex items-center gap-1.5 ${isOverdue(r.estimatedCompletion) && r.stage !== 'waiting-for-collection' && r.stage !== 'waiting-for-approval' ? 'text-red-600' : 'text-slate-600'}`}>
-                        {isOverdue(r.estimatedCompletion) && r.stage !== 'waiting-for-collection' && r.stage !== 'waiting-for-approval'
+                      <div className={`flex items-center gap-1.5 ${isOverdue(r.estimatedCompletion) && r.stage !== 'waiting-for-collection' && r.stage !== 'waiting-for-approval' && r.stage !== 'completed' ? 'text-red-600' : 'text-slate-600'}`}>
+                        {isOverdue(r.estimatedCompletion) && r.stage !== 'waiting-for-collection' && r.stage !== 'waiting-for-approval' && r.stage !== 'completed'
                           ? <CheckCircle2 className="h-3.5 w-3.5 text-red-400" />
                           : <CheckCircle2 className="h-3.5 w-3.5 text-green-400" />}
                         <span>{r.estimatedCompletion}</span>
@@ -994,6 +1031,21 @@ export default function VehiclesInService({
                         >
                           Complete Job
                         </Button>
+                      )}
+                      {r.stage === 'waiting-for-collection' && (
+                        <Button
+                          size="sm"
+                          onClick={() => handleCollectionTransition(r)}
+                          disabled={closureCheckLoading}
+                          className="bg-purple-600 hover:bg-purple-700 text-white disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          {closureCheckLoading ? 'Validating...' : '✓ Finalize Job'}
+                        </Button>
+                      )}
+                      {r.stage === 'completed' && (
+                        <div className="text-sm font-medium text-emerald-700">
+                          ✓ Job Completed
+                        </div>
                       )}
                     </td>
                   </tr>

@@ -15,60 +15,36 @@ import {
 import {
   Search, Download, FileSpreadsheet,
   PlusCircle, TrendingUp, TrendingDown, AlertTriangle, CheckCircle,
-  CreditCard, Phone, Mail, Calendar, ChevronRight, Link2, Zap,
+  CreditCard, Phone, Mail, Calendar, ChevronRight,
   Clock, ReceiptText,
 } from 'lucide-react';
 import {
-  SAMPLE_INVOICES,
   type Invoice,
   type PaymentMethod,
 } from '@/lib/chart-of-accounts';
+import type { AccountingAct, CustomerProfile } from '@/hooks/useAccounting';
 
 // ───────────────────────────────── types ──────────────────────────────────
-interface CustomerProfile {
-  id: number;
-  name: string;
-  email: string;
-  phone: string;
-  address: string;
-  taxId: string;
-  creditLimit: number;
-  accountOpenDate: string;
-}
-
-/** A receipt = money received from the customer (not yet matched to an invoice) */
+/** Money received, as recorded against one invoice */
 interface Receipt {
   id: string;
-  customerId: number;
   date: string;
   amount: number;
-  method: PaymentMethod;
+  method: string;
   reference: string;
-  notes: string;
-  unallocated: number;   // amount still to be matched to invoices
-}
-
-/** One receipt → one invoice allocation */
-interface Allocation {
-  id: string;
-  receiptId: string;
-  invoiceId: number;
   invoiceNumber: string;
-  amount: number;
 }
 
 interface LedgerLine {
   date: string;
   ref: string;
   description: string;
-  type: 'invoice' | 'receipt' | 'allocation';
+  type: 'invoice' | 'receipt';
   debit: number;
   credit: number;
   balance: number;
   tag?: string;       // badge text
   tagColor?: string;
-  receiptId?: string;
-  invoiceId?: number;
 }
 
 // ──────────────────────────────── constants ────────────────────────────────
@@ -88,122 +64,61 @@ const PAYMENT_METHODS: { value: PaymentMethod; label: string }[] = [
   { value: 'cheque',        label: 'Cheque'         },
 ];
 
-/** Seed receipts that already have some allocations applied */
-const SEED_RECEIPTS: Receipt[] = [
-  {
-    id: 'rec-001', customerId: 1, date: '2026-01-12', amount: 136800,
-    method: 'bank_transfer', reference: 'TRF-20260112',
-    notes: 'Full payment INV-202601-0001', unallocated: 0,
-  },
-  {
-    id: 'rec-002', customerId: 2, date: '2026-01-20', amount: 50000,
-    method: 'cash', reference: 'CSH-0001',
-    notes: 'Partial payment', unallocated: 0,
-  },
-  {
-    id: 'rec-003', customerId: 5, date: '2026-03-07', amount: 353400,
-    method: 'bank_transfer', reference: 'TRF-20260307',
-    notes: '', unallocated: 0,
-  },
-];
-
-const SEED_ALLOCATIONS: Allocation[] = [
-  { id: 'alc-001', receiptId: 'rec-001', invoiceId: 1, invoiceNumber: 'INV-202601-0001', amount: 136800 },
-  { id: 'alc-002', receiptId: 'rec-002', invoiceId: 2, invoiceNumber: 'INV-202601-0002', amount: 50000  },
-  { id: 'alc-003', receiptId: 'rec-003', invoiceId: 5, invoiceNumber: 'INV-202603-0001', amount: 353400 },
-];
-
-// ──────────────────────────────── helpers ─────────────────────────────────
 const fmtAOA = (n: number) =>
   n.toLocaleString('pt-AO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' Kz';
 
-const today = '2026-03-22';
+const today = new Date().toISOString().split('T')[0];
 
 function calcDaysOverdue(dueDate: string) {
   const diff = Math.floor((new Date(today).getTime() - new Date(dueDate).getTime()) / 86400000);
   return Math.max(0, diff);
 }
 
-function methodLabel(m: PaymentMethod) {
+function methodLabel(m: string) {
   return PAYMENT_METHODS.find(x => x.value === m)?.label ?? m;
 }
 
-/** Derive invoice balances from base invoices + allocations */
-function applyAllocations(baseInvoices: Invoice[], allocations: Allocation[]): Invoice[] {
-  return baseInvoices.map(inv => {
-    const allocated = allocations
-      .filter(a => a.invoiceId === inv.id)
-      .reduce((s, a) => s + a.amount, 0);
-    const amountPaid = allocated;
-    const balance    = Math.max(0, inv.total - amountPaid);
-    let status: Invoice['status'] =
-      balance <= 0               ? 'paid'
-      : amountPaid > 0           ? 'partially_paid'
-      : calcDaysOverdue(inv.dueDate) > 0 ? 'overdue'
-      : 'sent';
-    return { ...inv, amountPaid, balance, status, payments: [] };
-  });
-}
+const receiptsOf = (invoices: Invoice[]): Receipt[] =>
+  invoices.flatMap(inv => inv.payments.map(p => ({
+    id: String(p.id),
+    date: p.date,
+    amount: p.amount,
+    method: p.method,
+    reference: p.reference ?? String(p.id),
+    invoiceNumber: inv.invoiceNumber,
+  })));
 
-/** Build the running ledger for one customer */
-function buildLedger(
-  baseInvoices: Invoice[],
-  receipts: Receipt[],
-  allocations: Allocation[],
-  customerId: number,
-): LedgerLine[] {
-  const raw: Omit<LedgerLine, 'balance'>[] = [];
-
-  // Invoice debits
-  baseInvoices.filter(inv => inv.customerId === customerId).forEach(inv => {
-    const ovd = calcDaysOverdue(inv.dueDate);
-    const derivedStatus = applyAllocations([inv], allocations)[0].status;
-    raw.push({
+/** Build the running ledger for one customer's invoices and receipts */
+function buildLedger(invoices: Invoice[], receipts: Receipt[]): LedgerLine[] {
+  const raw: Omit<LedgerLine, 'balance'>[] = [
+    ...invoices.map(inv => ({
       date: inv.date,
       ref: inv.invoiceNumber,
-      description: `Invoice${inv.jobNumber ? ` · ${inv.jobNumber}` : ''}${inv.notes ? ` — ${inv.notes}` : ''}`,
-      type: 'invoice',
+      description: `Invoice${inv.jobNumber ? ` · ${inv.jobNumber}` : ''}`,
+      type: 'invoice' as const,
       debit: inv.total,
       credit: 0,
-      invoiceId: inv.id,
-      tag: derivedStatus === 'paid'           ? 'Paid'
-         : derivedStatus === 'partially_paid' ? 'Part Paid'
-         : derivedStatus === 'overdue'        ? `Overdue ${ovd}d`
+      tag: inv.status === 'paid' ? 'Paid'
+         : inv.status === 'partially_paid' ? 'Part Paid'
+         : inv.status === 'overdue' ? `Overdue ${calcDaysOverdue(inv.dueDate)}d`
          : 'Open',
-      tagColor: derivedStatus === 'paid'           ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
-              : derivedStatus === 'partially_paid' ? 'bg-amber-100 text-amber-700 border-amber-200'
-              : derivedStatus === 'overdue'        ? 'bg-red-100 text-red-700 border-red-200'
+      tagColor: inv.status === 'paid' ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
+              : inv.status === 'partially_paid' ? 'bg-amber-100 text-amber-700 border-amber-200'
+              : inv.status === 'overdue' ? 'bg-red-100 text-red-700 border-red-200'
               : 'bg-blue-100 text-blue-700 border-blue-200',
-    });
-  });
-
-  // Receipt credits
-  receipts.filter(r => r.customerId === customerId).forEach(r => {
-    const allocsForReceipt = allocations.filter(a => a.receiptId === r.id);
-    const totalAllocated   = allocsForReceipt.reduce((s, a) => s + a.amount, 0);
-    const unalloc          = r.amount - totalAllocated;
-    const isFullyAllocated = unalloc <= 0;
-    raw.push({
+    })),
+    ...receipts.map(r => ({
       date: r.date,
-      ref: r.reference || r.id,
-      description: `Receipt · ${methodLabel(r.method)}${r.notes ? ` — ${r.notes}` : ''}`,
-      type: 'receipt',
+      ref: r.reference,
+      description: `Receipt · ${methodLabel(r.method)} — ${r.invoiceNumber}`,
+      type: 'receipt' as const,
       debit: 0,
       credit: r.amount,
-      receiptId: r.id,
-      tag: isFullyAllocated ? 'Allocated' : unalloc === r.amount ? 'Unallocated' : `Part Alloc`,
-      tagColor: isFullyAllocated
-        ? 'bg-emerald-100 text-emerald-700 border-emerald-200'
-        : 'bg-amber-100 text-amber-700 border-amber-200',
-    });
-  });
+    })),
+  ];
 
-  // Sort: chronological, invoices before receipts on same date
-  raw.sort((a, b) => {
-    const d = a.date.localeCompare(b.date);
-    if (d !== 0) return d;
-    return a.type === 'invoice' ? -1 : 1;
-  });
+  // Chronological, invoices before receipts on the same date
+  raw.sort((a, b) => a.date.localeCompare(b.date) || (a.type === 'invoice' ? -1 : 1));
 
   let balance = 0;
   return raw.map(r => {
@@ -218,7 +133,6 @@ function doExportExcel(
   lines: LedgerLine[],
   invoices: Invoice[],
   receipts: Receipt[],
-  allocations: Allocation[],
 ) {
   const wb = XLSX.utils.book_new();
   const totals = {
@@ -241,7 +155,7 @@ function doExportExcel(
   XLSX.utils.book_append_sheet(wb, ws1, 'Ledger');
 
   // Sheet 2 — Open invoices
-  const openInvs = invoices.filter(inv => inv.customerId === profile.id && inv.status !== 'paid');
+  const openInvs = invoices.filter(inv => inv.status !== 'paid');
   const ws2 = XLSX.utils.aoa_to_sheet([
     ['Invoice No.', 'Date', 'Due Date', 'Total (AOA)', 'Paid (AOA)', 'Balance (AOA)', 'Days Overdue', 'Status'],
     ...openInvs.map(inv => [
@@ -254,22 +168,13 @@ function doExportExcel(
   ws2['!cols'] = [18,12,12,18,16,18,14,16].map(w => ({ wch: w }));
   XLSX.utils.book_append_sheet(wb, ws2, 'Open Invoices');
 
-  // Sheet 3 — Receipts & Allocations
-  const custReceipts = receipts.filter(r => r.customerId === profile.id);
+  // Sheet 3 — Receipts
   const ws3 = XLSX.utils.aoa_to_sheet([
-    ['Receipt Ref', 'Date', 'Method', 'Amount (AOA)', 'Allocated (AOA)', 'Unallocated (AOA)', 'Allocated To'],
-    ...custReceipts.map(r => {
-      const allocs = allocations.filter(a => a.receiptId === r.id);
-      const allocated = allocs.reduce((s,a)=>s+a.amount,0);
-      return [
-        r.reference || r.id, r.date, methodLabel(r.method),
-        r.amount, allocated, r.amount - allocated,
-        allocs.map(a => `${a.invoiceNumber}: ${fmtAOA(a.amount)}`).join('; '),
-      ];
-    }),
+    ['Receipt Ref', 'Date', 'Method', 'Amount (AOA)', 'Invoice'],
+    ...receipts.map(r => [r.reference, r.date, methodLabel(r.method), r.amount, r.invoiceNumber]),
   ]);
-  ws3['!cols'] = [18,12,16,18,18,18,40].map(w => ({ wch: w }));
-  XLSX.utils.book_append_sheet(wb, ws3, 'Receipts & Allocations');
+  ws3['!cols'] = [18,12,16,18,22].map(w => ({ wch: w }));
+  XLSX.utils.book_append_sheet(wb, ws3, 'Receipts');
 
   XLSX.writeFile(wb, `CurrentAccount_${profile.name.replace(/\s+/g,'_')}_${today}.xlsx`);
 }
@@ -340,44 +245,34 @@ function doExportPDF(
 }
 
 // ═══════════════════════════════ COMPONENT ════════════════════════════════
-export default function CustomerCurrentAccount() {
-  const [search, setSearch]       = useState('');
-  const [selectedId, setSelectedId] = useState<number>(1);
-  const [dateFrom, setDateFrom]   = useState('');
-  const [dateTo,   setDateTo]     = useState('');
-
-  // Core data
-  const [baseInvoices]              = useState<Invoice[]>(SAMPLE_INVOICES);
-  const [receipts, setReceipts]     = useState<Receipt[]>(SEED_RECEIPTS);
-  const [allocations, setAllocations] = useState<Allocation[]>(SEED_ALLOCATIONS);
-
-  // Dialogs
-  const [showReceiptDlg,  setShowReceiptDlg]  = useState(false);
-  const [showAllocateDlg, setShowAllocateDlg] = useState(false);
-  const [allocatingReceipt, setAllocatingReceipt] = useState<Receipt | null>(null);
+export default function CustomerCurrentAccount({ customers, invoices: allInvoices, act }: {
+  customers: CustomerProfile[];
+  invoices: Invoice[];
+  act: AccountingAct;
+}) {
+  const [search, setSearch]     = useState('');
+  const [pickedId, setSelectedId] = useState<number | null>(null);
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo,   setDateTo]   = useState('');
 
   // Receipt form
+  const [showReceiptDlg, setShowReceiptDlg] = useState(false);
   const [recAmount, setRecAmount] = useState('');
   const [recMethod, setRecMethod] = useState<PaymentMethod>('bank_transfer');
   const [recRef,    setRecRef]    = useState('');
   const [recDate,   setRecDate]   = useState(today);
-  const [recNotes,  setRecNotes]  = useState('');
+  const [recInvoice, setRecInvoice] = useState('');
+  const [recError,  setRecError]  = useState('');
+  const [saving,    setSaving]    = useState(false);
 
-  // Allocation form: invoiceId → amount string
-  const [allocAmounts, setAllocAmounts] = useState<Record<number, string>>({});
+  // open on a customer who has something to show
+  const profile = customers.find(c => c.id === pickedId)
+    ?? customers.find(c => allInvoices.some(i => i.customerId === c.id))
+    ?? customers[0];
 
-  // ── derived state ────────────────────────────────────────────────────────
-  const profile = CUSTOMER_PROFILES.find(c => c.id === selectedId)!;
-
-  const invoices = useMemo(
-    () => applyAllocations(baseInvoices, allocations),
-    [baseInvoices, allocations],
-  );
-
-  const allLines = useMemo(
-    () => buildLedger(baseInvoices, receipts, allocations, selectedId),
-    [baseInvoices, receipts, allocations, selectedId],
-  );
+  const invoices = useMemo(() => allInvoices.filter(i => i.customerId === profile?.id), [allInvoices, profile?.id]);
+  const custReceipts = useMemo(() => receiptsOf(invoices), [invoices]);
+  const allLines = useMemo(() => buildLedger(invoices, custReceipts), [invoices, custReceipts]);
 
   const lines = useMemo(() => allLines.filter(l => {
     if (dateFrom && l.date < dateFrom) return false;
@@ -385,115 +280,41 @@ export default function CustomerCurrentAccount() {
     return true;
   }), [allLines, dateFrom, dateTo]);
 
-  const totals = useMemo(() => ({
+  const totals = {
     debit:   lines.reduce((s, l) => s + l.debit,  0),
     credit:  lines.reduce((s, l) => s + l.credit, 0),
     balance: lines.length > 0 ? lines[lines.length - 1].balance : 0,
-  }), [lines]);
+  };
 
-  const openInvoices = invoices.filter(
-    inv => inv.customerId === selectedId && inv.status !== 'paid',
-  );
+  const openInvoices = invoices.filter(inv => inv.status !== 'paid');
+  const owed = openInvoices.reduce((s, i) => s + i.balance, 0);
+  const overdue = openInvoices.filter(i => i.status === 'overdue').reduce((s, i) => s + i.balance, 0);
 
-  const custReceipts = receipts.filter(r => r.customerId === selectedId);
-
-  const totalUnallocated = custReceipts.reduce((s, r) => {
-    const alloc = allocations.filter(a => a.receiptId === r.id).reduce((x, a) => x + a.amount, 0);
-    return s + (r.amount - alloc);
-  }, 0);
+  if (!profile) return <p className="py-8 text-center text-slate-400">No customers yet.</p>;
 
   const creditUsedPct = profile.creditLimit > 0
-    ? Math.min(100, Math.round((Math.max(0, totals.balance) / profile.creditLimit) * 100))
+    ? Math.min(100, Math.round((owed / profile.creditLimit) * 100))
     : 0;
 
-  const filteredProfiles = CUSTOMER_PROFILES.filter(c =>
+  const filteredProfiles = customers.filter(c =>
     c.name.toLowerCase().includes(search.toLowerCase()) ||
     c.email.toLowerCase().includes(search.toLowerCase()),
   );
 
-  // ── record receipt ───────────────────────────────────────────────────────
-  const saveReceipt = () => {
-    const amount = parseFloat(recAmount);
-    if (!amount || amount <= 0) return;
-    const newRec: Receipt = {
-      id: `rec-${Date.now()}`,
-      customerId: selectedId,
-      date: recDate,
-      amount,
+  const saveReceipt = async () => {
+    setSaving(true);
+    const failure = await act('recordReceipt', {
+      customerId: profile.id,
+      amount: parseFloat(recAmount),
       method: recMethod,
-      reference: recRef || `REC-${Date.now().toString().slice(-6)}`,
-      notes: recNotes,
-      unallocated: amount,
-    };
-    setReceipts(prev => [...prev, newRec]);
-    setRecAmount(''); setRecRef(''); setRecNotes('');
+      date: recDate,
+      reference: recRef,
+      invoiceId: recInvoice ? Number(recInvoice) : undefined,
+    });
+    setSaving(false);
+    if (failure) return setRecError(failure);
+    setRecAmount(''); setRecRef(''); setRecInvoice('');
     setShowReceiptDlg(false);
-  };
-
-  // ── open allocation dialog ────────────────────────────────────────────────
-  const openAllocate = (r: Receipt) => {
-    setAllocatingReceipt(r);
-    // Pre-fill with existing allocations for this receipt
-    const existing: Record<number, string> = {};
-    allocations
-      .filter(a => a.receiptId === r.id)
-      .forEach(a => { existing[a.invoiceId] = String(a.amount); });
-    setAllocAmounts(existing);
-    setShowAllocateDlg(true);
-  };
-
-  const receiptAllocated = (r: Receipt) =>
-    allocations.filter(a => a.receiptId === r.id).reduce((s, a) => s + a.amount, 0);
-
-  const receiptUnallocated = (r: Receipt) => r.amount - receiptAllocated(r);
-
-  /** Amount entered in the allocation form so far */
-  const formAllocTotal = Object.values(allocAmounts)
-    .reduce((s, v) => s + (parseFloat(v) || 0), 0);
-
-  const allocRemaining = allocatingReceipt
-    ? allocatingReceipt.amount - formAllocTotal
-    : 0;
-
-  /** Auto-allocate oldest first */
-  const autoAllocate = () => {
-    if (!allocatingReceipt) return;
-    const avail = allocatingReceipt.amount;
-    let remaining = avail;
-    const result: Record<number, string> = {};
-    const sorted = [...openInvoices].sort((a, b) => a.date.localeCompare(b.date));
-    for (const inv of sorted) {
-      if (remaining <= 0) break;
-      const apply = Math.min(remaining, inv.balance);
-      if (apply > 0) {
-        result[inv.id] = apply.toFixed(2);
-        remaining -= apply;
-      }
-    }
-    setAllocAmounts(result);
-  };
-
-  const saveAllocations = () => {
-    if (!allocatingReceipt) return;
-    // Remove old allocations for this receipt
-    const cleaned = allocations.filter(a => a.receiptId !== allocatingReceipt.id);
-    // Add new ones
-    const newAllocs: Allocation[] = Object.entries(allocAmounts)
-      .filter(([, v]) => parseFloat(v) > 0)
-      .map(([invId, v]) => {
-        const inv = invoices.find(i => i.id === Number(invId));
-        return {
-          id: `alc-${Date.now()}-${invId}`,
-          receiptId: allocatingReceipt.id,
-          invoiceId: Number(invId),
-          invoiceNumber: inv?.invoiceNumber ?? '',
-          amount: parseFloat(v),
-        };
-      });
-    setAllocations([...cleaned, ...newAllocs]);
-    setShowAllocateDlg(false);
-    setAllocatingReceipt(null);
-    setAllocAmounts({});
   };
 
   // ── render ────────────────────────────────────────────────────────────────
@@ -510,16 +331,13 @@ export default function CustomerCurrentAccount() {
           </div>
           <div className="border rounded-lg divide-y max-h-[420px] overflow-y-auto">
             {filteredProfiles.map(c => {
-              const bal = invoices.filter(i => i.customerId === c.id).reduce((s, i) => s + i.balance, 0);
-              const hasOverdue = invoices.filter(i => i.customerId === c.id).some(i => i.status === 'overdue');
-              const unalloc = receipts.filter(r => r.customerId === c.id).reduce((s, r) => {
-                const a = allocations.filter(x => x.receiptId === r.id).reduce((x,y)=>x+y.amount,0);
-                return s + (r.amount - a);
-              }, 0);
+              const theirs = allInvoices.filter(i => i.customerId === c.id);
+              const bal = theirs.reduce((s, i) => s + i.balance, 0);
+              const hasOverdue = theirs.some(i => i.status === 'overdue');
               return (
                 <button key={c.id} onClick={() => setSelectedId(c.id)}
                   className={`w-full flex items-center justify-between px-3 py-2.5 text-left transition-colors ${
-                    selectedId === c.id ? 'bg-blue-50 border-l-2 border-l-blue-600' : 'hover:bg-slate-50'
+                    profile.id === c.id ? 'bg-blue-50 border-l-2 border-l-blue-600' : 'hover:bg-slate-50'
                   }`}>
                   <div className="flex items-center gap-2 min-w-0">
                     <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white text-xs font-bold flex-shrink-0">
@@ -529,13 +347,11 @@ export default function CustomerCurrentAccount() {
                       <div className="text-sm font-medium text-slate-900 truncate">{c.name}</div>
                       <div className="text-xs text-slate-500">
                         {bal > 0 ? <span className="text-red-600">{fmtAOA(bal)} due</span> : 'Settled'}
-                        {unalloc > 0 && <span className="ml-1 text-amber-600"> · {fmtAOA(unalloc)} unalloc.</span>}
                       </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-1 flex-shrink-0 ml-1">
                     {hasOverdue && <AlertTriangle className="h-3.5 w-3.5 text-red-500" />}
-                    {unalloc > 0 && <Clock className="h-3.5 w-3.5 text-amber-500" />}
                     <ChevronRight className="h-3.5 w-3.5 text-slate-300" />
                   </div>
                 </button>
@@ -566,14 +382,15 @@ export default function CustomerCurrentAccount() {
                   </div>
                 </div>
                 <div className="flex gap-2 flex-wrap">
-                  <Button size="sm" variant="outline" onClick={() => doExportExcel(profile, lines, invoices, receipts, allocations)}>
+                  <Button size="sm" variant="outline" onClick={() => doExportExcel(profile, lines, invoices, custReceipts)}>
                     <FileSpreadsheet className="h-4 w-4 mr-1.5 text-emerald-600"/>Excel
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => doExportPDF(profile, lines, totals)}>
                     <Download className="h-4 w-4 mr-1.5 text-blue-600"/>PDF
                   </Button>
                   <Button size="sm" className="bg-blue-600 hover:bg-blue-700 text-white"
-                    onClick={() => setShowReceiptDlg(true)}>
+                    disabled={!openInvoices.length}
+                    onClick={() => { setRecError(''); setShowReceiptDlg(true); }}>
                     <PlusCircle className="h-4 w-4 mr-1.5"/>Record Receipt
                   </Button>
                 </div>
@@ -602,9 +419,9 @@ export default function CustomerCurrentAccount() {
               { label:'Balance Due',   val:fmtAOA(Math.max(0,totals.balance)), icon: totals.balance>0?AlertTriangle:CheckCircle,
                 color:totals.balance>0?'text-red-500':'text-emerald-500',
                 bg:totals.balance>0?'bg-red-50':'bg-emerald-50' },
-              { label:'Unallocated',   val:fmtAOA(totalUnallocated), icon:Clock,
-                color:totalUnallocated>0?'text-amber-500':'text-slate-400',
-                bg:totalUnallocated>0?'bg-amber-50':'bg-white' },
+              { label:'Overdue',       val:fmtAOA(overdue), icon:Clock,
+                color:overdue>0?'text-amber-500':'text-slate-400',
+                bg:overdue>0?'bg-amber-50':'bg-white' },
             ].map(k => (
               <Card key={k.label} className={k.bg}>
                 <CardContent className="p-3 flex items-center gap-3">
@@ -622,14 +439,7 @@ export default function CustomerCurrentAccount() {
           <Tabs defaultValue="ledger">
             <TabsList>
               <TabsTrigger value="ledger">Account Ledger</TabsTrigger>
-              <TabsTrigger value="receipts">
-                Receipts &amp; Allocation
-                {totalUnallocated > 0 && (
-                  <Badge className="ml-1.5 text-[10px] bg-amber-100 text-amber-700 border border-amber-200">
-                    {custReceipts.filter(r => r.amount - receiptAllocated(r) > 0).length} pending
-                  </Badge>
-                )}
-              </TabsTrigger>
+              <TabsTrigger value="receipts">Receipts</TabsTrigger>
               <TabsTrigger value="open">Open Invoices</TabsTrigger>
             </TabsList>
 
@@ -696,72 +506,37 @@ export default function CustomerCurrentAccount() {
               </Card>
             </TabsContent>
 
-            {/* ── RECEIPTS & ALLOCATION ── */}
+            {/* ── RECEIPTS ── */}
             <TabsContent value="receipts" className="mt-3">
-              {custReceipts.length === 0 ? (
-                <Card>
-                  <CardContent className="py-12 text-center text-slate-400">
-                    <ReceiptText className="h-10 w-10 mx-auto mb-3 opacity-30"/>
-                    No receipts recorded yet. Click <strong>Record Receipt</strong> when a payment comes in.
-                  </CardContent>
-                </Card>
-              ) : (
-                <div className="space-y-3">
-                  {custReceipts.map(r => {
-                    const allocated = receiptAllocated(r);
-                    const unalloc   = r.amount - allocated;
-                    const pct = Math.round((allocated / r.amount) * 100);
-                    const allocs = allocations.filter(a => a.receiptId === r.id);
-                    return (
-                      <Card key={r.id} className={`border-l-4 ${unalloc>0?'border-l-amber-400':'border-l-emerald-500'}`}>
-                        <CardContent className="p-4">
-                          <div className="flex items-start justify-between flex-wrap gap-3">
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono text-sm font-bold text-slate-800">{r.reference||r.id}</span>
-                                <Badge className={`text-xs border ${unalloc>0?'bg-amber-100 text-amber-700 border-amber-200':'bg-emerald-100 text-emerald-700 border-emerald-200'}`}>
-                                  {unalloc>0?(unalloc===r.amount?'Unallocated':`Part Allocated`):'Fully Allocated'}
-                                </Badge>
-                              </div>
-                              <div className="text-sm text-slate-600 mt-1">
-                                {r.date} · {methodLabel(r.method)}
-                                {r.notes&&<> · {r.notes}</>}
-                              </div>
-                              <div className="flex gap-4 mt-2 text-sm">
-                                <span><span className="text-slate-500">Amount:</span> <strong>{fmtAOA(r.amount)}</strong></span>
-                                <span><span className="text-slate-500">Allocated:</span> <span className="text-emerald-600 font-semibold">{fmtAOA(allocated)}</span></span>
-                                {unalloc>0&&<span><span className="text-slate-500">Unallocated:</span> <span className="text-amber-600 font-semibold">{fmtAOA(unalloc)}</span></span>}
-                              </div>
-                              {/* Allocation progress bar */}
-                              <div className="mt-2 w-56">
-                                <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                                  <div className="h-full bg-emerald-500 rounded-full" style={{width:`${pct}%`}}/>
-                                </div>
-                              </div>
-                              {/* Allocation breakdown */}
-                              {allocs.length>0&&(
-                                <div className="mt-2 flex flex-wrap gap-1.5">
-                                  {allocs.map(a=>(
-                                    <span key={a.id} className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-xs text-slate-600">
-                                      <Link2 className="h-3 w-3"/>{a.invoiceNumber}: {fmtAOA(a.amount)}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                            <Button size="sm" variant="outline"
-                              onClick={() => openAllocate(r)}
-                              className={unalloc>0?'border-amber-300 text-amber-700 hover:bg-amber-50':'text-slate-500'}>
-                              <Link2 className="h-4 w-4 mr-1.5"/>
-                              {unalloc>0?'Allocate':'Re-allocate'}
-                            </Button>
-                          </div>
-                        </CardContent>
-                      </Card>
-                    );
-                  })}
-                </div>
-              )}
+              <Card>
+                <CardContent className="p-0 overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="bg-slate-100 text-slate-600 text-xs uppercase">
+                        {['Date','Reference','Method','Invoice','Amount'].map(h=>(
+                          <th key={h} className="px-4 py-2.5 text-left font-semibold">{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {custReceipts.length === 0 && (
+                        <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">
+                          <ReceiptText className="h-8 w-8 mx-auto mb-2 opacity-30"/>No receipts recorded yet.
+                        </td></tr>
+                      )}
+                      {custReceipts.map(r => (
+                        <tr key={r.id} className="hover:bg-slate-50">
+                          <td className="px-4 py-2.5 text-slate-600">{r.date}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs">{r.reference}</td>
+                          <td className="px-4 py-2.5">{methodLabel(r.method)}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-blue-700">{r.invoiceNumber}</td>
+                          <td className="px-4 py-2.5 font-semibold text-emerald-600">{fmtAOA(r.amount)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </CardContent>
+              </Card>
             </TabsContent>
 
             {/* ── OPEN INVOICES ── */}
@@ -833,12 +608,20 @@ export default function CustomerCurrentAccount() {
             </DialogTitle>
           </DialogHeader>
           <p className="text-sm text-slate-500 -mt-2">
-            Record the money received first. You can match it to invoices in the next step.
+            The money is matched to the invoice you choose, or to the oldest ones first.
           </p>
           <div className="space-y-4 py-2">
             <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Apply to</label>
+              <select aria-label="Apply to" value={recInvoice} onChange={e=>setRecInvoice(e.target.value)}
+                className="w-full h-10 rounded-md border border-slate-200 px-3 text-sm bg-white">
+                <option value="">Oldest invoices first ({fmtAOA(owed)} owed)</option>
+                {openInvoices.map(i=><option key={i.id} value={i.id}>{i.invoiceNumber} — {fmtAOA(i.balance)}</option>)}
+              </select>
+            </div>
+            <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Amount Received (AOA)</label>
-              <Input type="number" value={recAmount} onChange={e=>setRecAmount(e.target.value)}
+              <Input aria-label="Amount Received" type="number" value={recAmount} onChange={e=>setRecAmount(e.target.value)}
                 placeholder="0.00" min={0} autoFocus/>
             </div>
             <div>
@@ -856,14 +639,11 @@ export default function CustomerCurrentAccount() {
               <label className="block text-sm font-medium text-slate-700 mb-1">Reference / Receipt No.</label>
               <Input value={recRef} onChange={e=>setRecRef(e.target.value)} placeholder="e.g. TRF-20260322"/>
             </div>
-            <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1">Notes (optional)</label>
-              <Input value={recNotes} onChange={e=>setRecNotes(e.target.value)} placeholder="Any notes…"/>
-            </div>
           </div>
+          {recError && <p role="alert" className="text-sm text-red-700">{recError}</p>}
           <DialogFooter>
             <Button variant="outline" onClick={()=>setShowReceiptDlg(false)}>Cancel</Button>
-            <Button onClick={saveReceipt} disabled={!recAmount||parseFloat(recAmount)<=0}
+            <Button onClick={saveReceipt} disabled={saving||!recAmount||parseFloat(recAmount)<=0}
               className="bg-blue-600 hover:bg-blue-700 text-white">
               Save Receipt
             </Button>
@@ -871,111 +651,6 @@ export default function CustomerCurrentAccount() {
         </DialogContent>
       </Dialog>
 
-      {/* ══════════════ Allocate Receipt Dialog ══════════════ */}
-      <Dialog open={showAllocateDlg} onOpenChange={o=>{if(!o){setShowAllocateDlg(false);setAllocatingReceipt(null);}}}>
-        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Link2 className="h-5 w-5 text-blue-600"/>
-              Allocate Receipt to Invoices
-            </DialogTitle>
-          </DialogHeader>
-
-          {allocatingReceipt && (
-            <div className="space-y-4">
-              {/* Receipt summary */}
-              <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <span className="font-semibold text-blue-900">{allocatingReceipt.reference||allocatingReceipt.id}</span>
-                    <span className="text-blue-700 ml-2">{allocatingReceipt.date} · {methodLabel(allocatingReceipt.method)}</span>
-                  </div>
-                  <span className="font-bold text-blue-900 text-base">{fmtAOA(allocatingReceipt.amount)}</span>
-                </div>
-              </div>
-
-              {/* Auto-allocate button */}
-              <div className="flex items-center justify-between">
-                <p className="text-sm text-slate-500">Enter how much to apply to each invoice, or use auto-allocate.</p>
-                <Button size="sm" variant="outline" onClick={autoAllocate}
-                  className="border-indigo-300 text-indigo-700 hover:bg-indigo-50">
-                  <Zap className="h-3.5 w-3.5 mr-1.5"/>Auto-allocate (oldest first)
-                </Button>
-              </div>
-
-              {/* Invoice allocation table */}
-              <div className="border rounded-lg overflow-hidden">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="bg-slate-900 text-white text-xs">
-                      <th className="px-3 py-2 text-left">Invoice</th>
-                      <th className="px-3 py-2 text-left">Date</th>
-                      <th className="px-3 py-2 text-right">Balance Due</th>
-                      <th className="px-3 py-2 text-right w-44">Amount to Apply</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {openInvoices.length===0&&(
-                      <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-400">No open invoices for this customer.</td></tr>
-                    )}
-                    {openInvoices.map(inv => (
-                      <tr key={inv.id} className="hover:bg-slate-50">
-                        <td className="px-3 py-2 font-mono text-xs text-blue-700 font-semibold">{inv.invoiceNumber}</td>
-                        <td className="px-3 py-2 text-slate-600">{inv.date}</td>
-                        <td className="px-3 py-2 text-right font-semibold text-red-700">{fmtAOA(inv.balance)}</td>
-                        <td className="px-3 py-2">
-                          <Input
-                            type="number"
-                            value={allocAmounts[inv.id]??''}
-                            onChange={e => setAllocAmounts(prev=>({...prev,[inv.id]:e.target.value}))}
-                            placeholder="0.00"
-                            className="h-8 text-right text-sm"
-                            min={0}
-                            max={inv.balance}
-                          />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Totals */}
-              <div className="rounded-lg border bg-slate-50 p-3 space-y-1 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Receipt amount</span>
-                  <span className="font-semibold">{fmtAOA(allocatingReceipt.amount)}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Total allocated</span>
-                  <span className="font-semibold text-emerald-600">{fmtAOA(formAllocTotal)}</span>
-                </div>
-                <div className={`flex justify-between border-t pt-1 font-bold ${allocRemaining<0?'text-red-600':allocRemaining>0?'text-amber-600':'text-emerald-600'}`}>
-                  <span>{allocRemaining<0?'Over-allocated':allocRemaining>0?'Remaining unallocated':'Fully allocated ✓'}</span>
-                  <span>{fmtAOA(Math.abs(allocRemaining))}</span>
-                </div>
-              </div>
-
-              {allocRemaining < 0 && (
-                <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded p-2">
-                  ⚠ Total allocation exceeds receipt amount. Please reduce one or more entries.
-                </p>
-              )}
-            </div>
-          )}
-
-          <DialogFooter>
-            <Button variant="outline" onClick={()=>{setShowAllocateDlg(false);setAllocatingReceipt(null);}}>Cancel</Button>
-            <Button
-              onClick={saveAllocations}
-              disabled={formAllocTotal<=0||allocRemaining<0}
-              className="bg-blue-600 hover:bg-blue-700 text-white"
-            >
-              Save Allocations
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

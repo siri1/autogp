@@ -46,6 +46,8 @@ export interface T {
 
   // ── Navigation ─────────────────────────────────────────────────────────────
   navDashboard: string;        navDashboardDesc: string;
+  navInvoicing: string;        navInvoicingDesc: string;
+  navAnalytics: string;        navAnalyticsDesc: string;
   navWorkflow: string;         navWorkflowDesc: string;
   navAppointments: string;     navAppointmentsDesc: string;
   navClocking: string;         navClockingDesc: string;
@@ -57,6 +59,7 @@ export interface T {
   navParts: string;            navPartsDesc: string;
   navKpis: string;             navKpisDesc: string;
   navReporting: string;        navReportingDesc: string;
+  navAftersales: string;       navAftersalesDesc: string;
   navAccounting: string;       navAccountingDesc: string;
   navSettings: string;         navSettingsDesc: string;
   navUsers: string;            navUsersDesc: string;
@@ -500,6 +503,8 @@ const en: T = {
   loginFeature4: 'Fast, multilingual interface',
   loginBadge: 'Angolan GAAP compliant · ISO 9001 ready · RGPD data privacy',
   navDashboard: 'Dashboard',               navDashboardDesc: 'Overview & statistics',
+  navInvoicing: 'Invoicing', navInvoicingDesc: 'Invoices & payments',
+  navAnalytics: 'Analytics', navAnalyticsDesc: 'Dashboards & reports',
   navWorkflow: 'Workflow',                 navWorkflowDesc: 'Reception to invoicing pipeline',
   navAppointments: 'Appointments',         navAppointmentsDesc: 'Booking & scheduling',
   navClocking: 'Time Clocking',            navClockingDesc: 'Technician hours',
@@ -511,6 +516,8 @@ const en: T = {
   navParts: 'Parts & Inventory',           navPartsDesc: 'Stock management',
   navKpis: 'Workshop KPIs',               navKpisDesc: 'Performance metrics',
   navReporting: 'Reports',                 navReportingDesc: 'Analytics & reports',
+  navAftersales: 'Workshop Ledger',
+  navAftersalesDesc: 'Job lines, purchasing, stock check, ledger',
   navAccounting: 'Accounting',             navAccountingDesc: 'Financial system',
   navSettings: 'Settings',                 navSettingsDesc: 'System configuration',
   navUsers: 'Users & Permissions',         navUsersDesc: 'Manage users and roles',
@@ -778,6 +785,8 @@ const pt: T = {
   loginFeature4: 'Interface rápida e multilingue',
   loginBadge: 'Conforme GAAP Angolano · Pronto para ISO 9001 · Privacidade RGPD',
   navDashboard: 'Painel',                  navDashboardDesc: 'Visão geral e estatísticas',
+  navInvoicing: 'Faturação', navInvoicingDesc: 'Faturas e pagamentos',
+  navAnalytics: 'Análises', navAnalyticsDesc: 'Painéis e relatórios',
   navWorkflow: 'Fluxo de Trabalho',        navWorkflowDesc: 'Pipeline de recepção a facturação',
   navAppointments: 'Marcações',            navAppointmentsDesc: 'Agendamento e marcações',
   navClocking: 'Registo de Horas',         navClockingDesc: 'Horas dos técnicos',
@@ -789,6 +798,8 @@ const pt: T = {
   navParts: 'Peças e Inventário',          navPartsDesc: 'Gestão de stock',
   navKpis: 'KPIs da Oficina',             navKpisDesc: 'Indicadores de desempenho',
   navReporting: 'Relatórios',              navReportingDesc: 'Análises e relatórios',
+  navAftersales: 'Workshop Ledger',
+  navAftersalesDesc: 'Job lines, purchasing, stock check, ledger',
   navAccounting: 'Contabilidade',          navAccountingDesc: 'Sistema financeiro',
   navSettings: 'Configurações',            navSettingsDesc: 'Configuração do sistema',
   navUsers: 'Utilizadores e Permissões',   navUsersDesc: 'Gerir utilizadores e funções',
@@ -1056,6 +1067,8 @@ const es: T = {
   loginFeature4: 'Interfaz rápida y multilingüe',
   loginBadge: 'Conforme GAAP angoleño · Listo para ISO 9001 · Privacidad RGPD',
   navDashboard: 'Panel',                   navDashboardDesc: 'Resumen y estadísticas',
+  navInvoicing: 'Facturación', navInvoicingDesc: 'Facturas y pagos',
+  navAnalytics: 'Analítica', navAnalyticsDesc: 'Paneles e informes',
   navWorkflow: 'Flujo de Trabajo',         navWorkflowDesc: 'Pipeline de recepción a facturación',
   navAppointments: 'Citas',                navAppointmentsDesc: 'Reservas y programación',
   navClocking: 'Control Horario',          navClockingDesc: 'Horas de técnicos',
@@ -1129,6 +1142,8 @@ const es: T = {
   clkTraining: 'Formación',              clkBreak: 'Descanso',
   navKpis: 'KPIs del Taller',             navKpisDesc: 'Indicadores de rendimiento',
   navReporting: 'Informes',                navReportingDesc: 'Análisis e informes',
+  navAftersales: 'Workshop Ledger',
+  navAftersalesDesc: 'Job lines, purchasing, stock check, ledger',
   navAccounting: 'Contabilidad',           navAccountingDesc: 'Sistema financiero',
   navSettings: 'Configuración',            navSettingsDesc: 'Configuración del sistema',
   navUsers: 'Usuarios y Permisos',         navUsersDesc: 'Gestionar usuarios y roles',
@@ -1334,6 +1349,8 @@ const zh: T = {
   loginFeature4: '快速多语言界面',
   loginBadge: '符合安哥拉GAAP · ISO 9001就绪 · RGPD数据隐私',
   navDashboard: '仪表板',                  navDashboardDesc: '概览与统计',
+  navInvoicing: '开票', navInvoicingDesc: '发票与付款',
+  navAnalytics: '分析', navAnalyticsDesc: '仪表板与报告',
   navWorkflow: '服务流程',                 navWorkflowDesc: '从接待到开票的流程',
   navAppointments: '预约',                 navAppointmentsDesc: '预约与排班',
   navClocking: '打卡记录',                 navClockingDesc: '技师工时',
@@ -1407,6 +1424,8 @@ const zh: T = {
   clkTraining: '培训',                   clkBreak: '休息',
   navKpis: '绩效指标',                    navKpisDesc: '关键绩效指标',
   navReporting: '报表',                    navReportingDesc: '分析与报表',
+  navAftersales: 'Workshop Ledger',
+  navAftersalesDesc: 'Job lines, purchasing, stock check, ledger',
   navAccounting: '财务会计',               navAccountingDesc: '财务系统',
   navSettings: '设置',                     navSettingsDesc: '系统配置',
   navUsers: '用户与权限',                  navUsersDesc: '管理用户和角色',
@@ -1612,6 +1631,8 @@ const fr: T = {
   loginFeature4: 'Interface rapide et multilingue',
   loginBadge: 'Conforme GAAP angolais · Prêt pour ISO 9001 · Confidentialité RGPD',
   navDashboard: 'Tableau de bord',         navDashboardDesc: 'Vue d\'ensemble et statistiques',
+  navInvoicing: 'Facturation', navInvoicingDesc: 'Factures et paiements',
+  navAnalytics: 'Analyses', navAnalyticsDesc: 'Tableaux de bord et rapports',
   navWorkflow: 'Flux de Travail',          navWorkflowDesc: 'Pipeline de la réception à la facturation',
   navAppointments: 'Rendez-vous',          navAppointmentsDesc: 'Réservations et planification',
   navClocking: 'Pointage',                 navClockingDesc: 'Heures des techniciens',
@@ -1685,6 +1706,8 @@ const fr: T = {
   clkTraining: 'Formation',              clkBreak: 'Pause',
   navKpis: "KPI de l'Atelier",             navKpisDesc: 'Indicateurs de performance',
   navReporting: 'Rapports',                navReportingDesc: 'Analyses et rapports',
+  navAftersales: 'Workshop Ledger',
+  navAftersalesDesc: 'Job lines, purchasing, stock check, ledger',
   navAccounting: 'Comptabilité',           navAccountingDesc: 'Système financier',
   navSettings: 'Paramètres',               navSettingsDesc: 'Configuration du système',
   navUsers: 'Utilisateurs et Permissions', navUsersDesc: 'Gérer utilisateurs et rôles',

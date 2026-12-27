@@ -54,7 +54,7 @@ export async function POST(
 
     // Check if status can be cancelled
     const currentStatus = appointment.status as keyof typeof AppointmentStatus;
-    const allowedTransitions = ValidTransitions[currentStatus as any] || [];
+    const allowedTransitions = ValidTransitions[currentStatus as keyof typeof ValidTransitions] || [];
 
     if (!allowedTransitions.includes(AppointmentStatus.CANCELADO)) {
       await prisma.$disconnect();

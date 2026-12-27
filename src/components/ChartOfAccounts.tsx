@@ -7,6 +7,8 @@ import BillsRegister from '@/components/accounting/BillsRegister';
 import FinancialReports from '@/components/accounting/FinancialReports';
 import CustomerStatements from '@/components/accounting/CustomerStatements';
 import CustomerCurrentAccount from '@/components/accounting/CustomerCurrentAccount';
+import OpeningBalances from '@/components/accounting/OpeningBalances';
+import { useAccounting } from '@/hooks/useAccounting';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -36,26 +38,21 @@ import {
   BarChart2,
   Lock,
   Repeat,
-  FileDown,
 } from 'lucide-react';
 import {
   CHART_OF_ACCOUNTS,
-  SAMPLE_TRANSACTIONS,
+  CONTROL_ACCOUNTS,
   EXCHANGE_RATES,
   getAccountsByType,
   getAccountByCode,
   generateTrialBalance,
   generateGeneralLedger,
-  generateClosingEntries,
-  generateEntriesFromInvoice,
   convertCurrency,
   validateTransaction,
   type Account,
-  type AccountingTransaction,
   type AccountType,
   type JournalEntry,
   type ExchangeRate,
-  type Invoice,
   type InvoiceItem,
 } from '@/lib/chart-of-accounts';
 import { quickExcelExport } from '@/lib/advanced-excel-export';
@@ -64,7 +61,15 @@ export default function ChartOfAccounts() {
   const { t } = useLanguage();
   const [expandedAccounts, setExpandedAccounts] = useState<Set<string>>(new Set());
   const [selectedAccountType, setSelectedAccountType] = useState<AccountType | 'all'>('all');
-  const [transactions, setTransactions] = useState<AccountingTransaction[]>(SAMPLE_TRANSACTIONS);
+  const { data, error, act, reload } = useAccounting();
+  const transactions = data.transactions;
+  const [actionError, setActionError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [closingPeriod, setClosingPeriod] = useState(() => {
+    const d = new Date();
+    d.setUTCDate(0); // last day of the previous month
+    return d.toISOString().slice(0, 7);
+  });
   const [showNewEntryDialog, setShowNewEntryDialog] = useState(false);
   const [showClosingDialog, setShowClosingDialog] = useState(false);
   const [showLedgerDialog, setShowLedgerDialog] = useState(false);
@@ -90,6 +95,19 @@ export default function ChartOfAccounts() {
     }
     setExpandedAccounts(newExpanded);
   };
+
+  const ledgerBalance = new Map<string, number>();
+  transactions.filter(x => x.status === 'posted').forEach(x => x.entries.forEach(e => {
+    ledgerBalance.set(e.accountCode, (ledgerBalance.get(e.accountCode) ?? 0) + e.debit - e.credit);
+  }));
+  const natural = (account: Account) =>
+    (account.type === 'asset' || account.type === 'expense' ? 1 : -1) * (ledgerBalance.get(account.code) ?? 0);
+  /** A heading account shows the total of everything under it. */
+  const rolledUp = (account: Account): number =>
+    CHART_OF_ACCOUNTS.filter(a => a.parentCode === account.code).reduce((s, a) => s + rolledUp(a), natural(account));
+  const postableAccounts = CHART_OF_ACCOUNTS
+    .filter(a => !CONTROL_ACCOUNTS.includes(a.code) && !CHART_OF_ACCOUNTS.some(c => c.parentCode === a.code))
+    .sort((a, b) => a.code.localeCompare(b.code));
 
   const getAccountTypeColor = (type: AccountType) => {
     switch (type) {
@@ -144,7 +162,7 @@ export default function ChartOfAccounts() {
         acc.namePortuguese || '',
         acc.type,
         acc.category,
-        acc.balance,
+        rolledUp(acc),
         acc.currency,
         acc.isActive ? 'Active' : 'Inactive',
       ]),
@@ -223,27 +241,11 @@ export default function ChartOfAccounts() {
     }));
   };
 
-  const saveNewTransaction = () => {
-    const validation = validateTransaction(newEntryData.entries);
-
-    if (!validation.isValid) {
-      alert(`Transaction is not balanced! Difference: ${validation.difference.toFixed(2)} Kz`);
-      return;
-    }
-
-    const newTransaction: AccountingTransaction = {
-      id: transactions.length + 1,
-      date: newEntryData.date,
-      reference: newEntryData.reference,
-      description: newEntryData.description,
-      entries: newEntryData.entries,
-      totalDebit: validation.totalDebit,
-      totalCredit: validation.totalCredit,
-      status: 'posted',
-      createdBy: 'User',
-    };
-
-    setTransactions(prev => [...prev, newTransaction]);
+  const saveNewTransaction = async () => {
+    setSaving(true);
+    const failure = await act('addJournal', newEntryData);
+    setSaving(false);
+    if (failure) return setActionError(failure);
     setShowNewEntryDialog(false);
     setNewEntryData({
       date: new Date().toISOString().split('T')[0],
@@ -253,69 +255,11 @@ export default function ChartOfAccounts() {
     });
   };
 
-  const createInvoiceEntry = () => {
-    const sampleInvoice: Invoice = {
-      id: 1,
-      invoiceNumber: 'INV-' + (transactions.length + 1),
-      date: new Date().toISOString().split('T')[0],
-      dueDate: new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
-      customerId: 1,
-      customerName: 'Sample Customer',
-      subtotal: 50000,
-      vatAmount: 7000,
-      total: 57000,
-      amountPaid: 0,
-      balance: 57000,
-      status: 'sent',
-      payments: [],
-      items: [
-        { description: 'Labor - Engine Service', quantity: 3, unitPrice: 15000, total: 45000, isLabor: true },
-        { description: 'Oil Filter', quantity: 1, unitPrice: 5000, total: 5000, isLabor: false },
-      ],
-    };
-
-    const entries = generateEntriesFromInvoice(sampleInvoice);
-    const validation = validateTransaction(entries);
-
-    const newTransaction: AccountingTransaction = {
-      id: transactions.length + 1,
-      date: sampleInvoice.date,
-      reference: sampleInvoice.invoiceNumber,
-      description: `Invoice - ${sampleInvoice.customerName}`,
-      entries,
-      totalDebit: validation.totalDebit,
-      totalCredit: validation.totalCredit,
-      status: 'posted',
-      createdBy: 'System (Auto from Invoice)',
-    };
-
-    setTransactions(prev => [...prev, newTransaction]);
-  };
-
-  const executeClosing = () => {
-    const closingDate = new Date().toISOString().split('T')[0];
-    const closingEntries = generateClosingEntries(closingDate, transactions);
-
-    if (closingEntries.length === 0) {
-      alert('No entries to close. All revenue and expense accounts have zero balance.');
-      return;
-    }
-
-    const validation = validateTransaction(closingEntries);
-
-    const closingTransaction: AccountingTransaction = {
-      id: transactions.length + 1,
-      date: closingDate,
-      reference: `CLOSE-${closingDate}`,
-      description: 'Period-end closing entries',
-      entries: closingEntries,
-      totalDebit: validation.totalDebit,
-      totalCredit: validation.totalCredit,
-      status: 'posted',
-      createdBy: 'System (Period Closing)',
-    };
-
-    setTransactions(prev => [...prev, closingTransaction]);
+  const executeClosing = async () => {
+    setSaving(true);
+    const failure = await act('closeBooks', { period: closingPeriod });
+    setSaving(false);
+    if (failure) return setActionError(failure);
     setShowClosingDialog(false);
   };
 
@@ -378,19 +322,19 @@ export default function ChartOfAccounts() {
     CHART_OF_ACCOUNTS.forEach(acc => {
       switch (acc.type) {
         case 'asset':
-          totals.assets += acc.balance;
+          totals.assets += natural(acc);
           break;
         case 'liability':
-          totals.liabilities += acc.balance;
+          totals.liabilities += natural(acc);
           break;
         case 'equity':
-          totals.equity += acc.balance;
+          totals.equity += natural(acc);
           break;
         case 'revenue':
-          totals.revenue += acc.balance;
+          totals.revenue += natural(acc);
           break;
         case 'expense':
-          totals.expenses += acc.balance;
+          totals.expenses += natural(acc);
           break;
       }
     });
@@ -448,7 +392,7 @@ export default function ChartOfAccounts() {
               {account.type}
             </Badge>
             <div className="text-right min-w-[150px]">
-              <div className="font-semibold">{formatCurrency(account.balance, account.currency)}</div>
+              <div className="font-semibold">{formatCurrency(rolledUp(account), account.currency)}</div>
               <div className="text-xs text-slate-500">{account.currency}</div>
             </div>
           </div>
@@ -479,6 +423,8 @@ export default function ChartOfAccounts() {
           {t.exportExcel}
         </Button>
       </div>
+
+      {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>}
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
@@ -559,7 +505,7 @@ export default function ChartOfAccounts() {
       </div>
 
       {/* Main Content Tabs */}
-      <Tabs defaultValue="accounts" className="space-y-6">
+      <Tabs defaultValue="accounts" className="space-y-6" onValueChange={reload}>
         <TabsList className="grid w-full grid-cols-5 max-w-4xl mb-2">
           <TabsTrigger value="accounts">{t.accAccounts}</TabsTrigger>
           <TabsTrigger value="journal">{t.accJournal}</TabsTrigger>
@@ -567,13 +513,14 @@ export default function ChartOfAccounts() {
           <TabsTrigger value="ledger">{t.accGeneralLedger}</TabsTrigger>
           <TabsTrigger value="closing">{t.accPeriodClose}</TabsTrigger>
         </TabsList>
-        <TabsList className="grid w-full grid-cols-6 max-w-5xl">
+        <TabsList className="grid w-full grid-cols-7 max-w-6xl">
           <TabsTrigger value="currency">{t.accExchangeRates}</TabsTrigger>
           <TabsTrigger value="invoices">{t.accInvoices}</TabsTrigger>
           <TabsTrigger value="bills">{t.accBills}</TabsTrigger>
           <TabsTrigger value="financials">{t.accReports}</TabsTrigger>
           <TabsTrigger value="statements">{t.accStatements}</TabsTrigger>
           <TabsTrigger value="current-account">Current Account</TabsTrigger>
+          <TabsTrigger value="opening">Opening Balances</TabsTrigger>
         </TabsList>
 
         {/* Chart of Accounts Tab */}
@@ -651,13 +598,9 @@ export default function ChartOfAccounts() {
                   <CardDescription>Record and manage accounting transactions</CardDescription>
                 </div>
                 <div className="flex gap-2">
-                  <Button onClick={() => setShowNewEntryDialog(true)} size="sm">
+                  <Button onClick={() => { setActionError(''); setShowNewEntryDialog(true); }} size="sm">
                     <Plus className="h-4 w-4 mr-2" />
                     New Entry
-                  </Button>
-                  <Button onClick={createInvoiceEntry} variant="outline" size="sm">
-                    <FileDown className="h-4 w-4 mr-2" />
-                    From Invoice
                   </Button>
                   <Button onClick={exportTransactions} variant="outline" size="sm">
                     <Download className="h-4 w-4 mr-2" />
@@ -667,6 +610,7 @@ export default function ChartOfAccounts() {
               </div>
             </CardHeader>
             <CardContent className="space-y-4">
+              {transactions.length === 0 && <p className="text-sm text-slate-500">Nothing has been posted yet.</p>}
               {transactions.map(trans => (
                 <Card key={trans.id} className="border-slate-200">
                   <CardHeader className="pb-3 bg-slate-50">
@@ -947,7 +891,7 @@ export default function ChartOfAccounts() {
                       {formatCurrency(
                         trialBalance
                           .filter(e => getAccountByCode(e.accountCode)?.type === 'revenue')
-                          .reduce((sum, e) => sum + Math.abs(e.balance), 0)
+                          .reduce((sum, e) => sum - e.balance, 0)
                       )}
                     </div>
                   </CardContent>
@@ -962,7 +906,7 @@ export default function ChartOfAccounts() {
                       {formatCurrency(
                         trialBalance
                           .filter(e => getAccountByCode(e.accountCode)?.type === 'expense')
-                          .reduce((sum, e) => sum + Math.abs(e.balance), 0)
+                          .reduce((sum, e) => sum + e.balance, 0)
                       )}
                     </div>
                   </CardContent>
@@ -977,17 +921,21 @@ export default function ChartOfAccounts() {
                       {formatCurrency(
                         trialBalance
                           .filter(e => getAccountByCode(e.accountCode)?.type === 'revenue')
-                          .reduce((sum, e) => sum + Math.abs(e.balance), 0) -
+                          .reduce((sum, e) => sum - e.balance, 0) -
                         trialBalance
                           .filter(e => getAccountByCode(e.accountCode)?.type === 'expense')
-                          .reduce((sum, e) => sum + Math.abs(e.balance), 0)
+                          .reduce((sum, e) => sum + e.balance, 0)
                       )}
                     </div>
                   </CardContent>
                 </Card>
               </div>
 
-              <Button onClick={() => setShowClosingDialog(true)} className="w-full" size="lg">
+              {data.closedPeriods.length > 0 && (
+                <p className="text-sm text-slate-600">Closed months: {data.closedPeriods.join(', ')}</p>
+              )}
+
+              <Button onClick={() => { setActionError(''); setShowClosingDialog(true); }} className="w-full" size="lg">
                 <Lock className="h-5 w-5 mr-2" />
                 Execute Period Closing
               </Button>
@@ -1049,150 +997,13 @@ export default function ChartOfAccounts() {
           </Card>
         </TabsContent>
 
-        {/* Reports Tab */}
-        <TabsContent value="reports">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Balance Sheet */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Balance Sheet / Balanço</CardTitle>
-                <CardDescription>Statement of financial position</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div>
-                  <h4 className="font-semibold text-slate-900 mb-2">ASSETS / ACTIVO</h4>
-                  <div className="space-y-1 text-sm">
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">Current Assets</span>
-                      <span className="font-semibold">{formatCurrency(totals.assets)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">Non-Current Assets</span>
-                      <span className="font-semibold">{formatCurrency(0)}</span>
-                    </div>
-                    <div className="flex justify-between pt-2 border-t font-bold">
-                      <span>Total Assets</span>
-                      <span className="text-blue-600">{formatCurrency(totals.assets)}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="border-t pt-4">
-                  <h4 className="font-semibold text-slate-900 mb-2">LIABILITIES / PASSIVO</h4>
-                  <div className="space-y-1 text-sm">
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">Current Liabilities</span>
-                      <span className="font-semibold">{formatCurrency(totals.liabilities)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">Non-Current Liabilities</span>
-                      <span className="font-semibold">{formatCurrency(0)}</span>
-                    </div>
-                    <div className="flex justify-between pt-2 border-t font-bold">
-                      <span>Total Liabilities</span>
-                      <span className="text-red-600">{formatCurrency(totals.liabilities)}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="border-t pt-4">
-                  <h4 className="font-semibold text-slate-900 mb-2">EQUITY / CAPITAL PRÓPRIO</h4>
-                  <div className="space-y-1 text-sm">
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">Total Equity</span>
-                      <span className="font-semibold">{formatCurrency(totals.equity)}</span>
-                    </div>
-                    <div className="flex justify-between pt-2 border-t font-bold">
-                      <span>Total Liabilities + Equity</span>
-                      <span className="text-purple-600">{formatCurrency(totals.liabilities + totals.equity)}</span>
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Income Statement */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Income Statement / Demonstração de Resultados</CardTitle>
-                <CardDescription>Profit and loss statement</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div>
-                  <h4 className="font-semibold text-slate-900 mb-2">REVENUE / RENDIMENTOS</h4>
-                  <div className="space-y-1 text-sm">
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">Operating Revenue</span>
-                      <span className="font-semibold">{formatCurrency(totals.revenue)}</span>
-                    </div>
-                    <div className="flex justify-between pt-2 border-t font-bold">
-                      <span>Total Revenue</span>
-                      <span className="text-green-600">{formatCurrency(totals.revenue)}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="border-t pt-4">
-                  <h4 className="font-semibold text-slate-900 mb-2">EXPENSES / GASTOS</h4>
-                  <div className="space-y-1 text-sm">
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">Operating Expenses</span>
-                      <span className="font-semibold">{formatCurrency(totals.expenses)}</span>
-                    </div>
-                    <div className="flex justify-between pt-2 border-t font-bold">
-                      <span>Total Expenses</span>
-                      <span className="text-orange-600">{formatCurrency(totals.expenses)}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="border-t pt-4 bg-slate-50 -mx-6 -mb-6 px-6 py-4">
-                  <div className="flex justify-between items-center">
-                    <span className="font-bold text-lg">NET INCOME / RESULTADO LÍQUIDO</span>
-                    <span className={`font-bold text-2xl ${
-                      totals.revenue - totals.expenses >= 0 ? 'text-green-600' : 'text-red-600'
-                    }`}>
-                      {formatCurrency(totals.revenue - totals.expenses)}
-                    </span>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Accounting Notes */}
-          <Card className="mt-6 bg-blue-50 border-blue-200">
+        <TabsContent value="opening">
+          <Card>
             <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <BookOpen className="h-5 w-5 text-blue-600" />
-                Angolan GAAP Notes
-              </CardTitle>
+              <CardTitle>Opening Balances</CardTitle>
             </CardHeader>
-            <CardContent className="space-y-2 text-sm text-slate-700">
-              <div className="flex items-start gap-2">
-                <CheckCircle className="h-4 w-4 text-blue-600 mt-0.5 flex-shrink-0" />
-                <p>
-                  <strong>Tax Rates:</strong> VAT (IVA) = 14%, Industrial Tax (IRT) = 30% for companies, Social Security = 11% employee + 8% employer
-                </p>
-              </div>
-              <div className="flex items-start gap-2">
-                <CheckCircle className="h-4 w-4 text-blue-600 mt-0.5 flex-shrink-0" />
-                <p>
-                  <strong>Currency:</strong> Angolan Kwanza (AOA) is the primary currency. USD accounts maintained separately.
-                </p>
-              </div>
-              <div className="flex items-start gap-2">
-                <CheckCircle className="h-4 w-4 text-blue-600 mt-0.5 flex-shrink-0" />
-                <p>
-                  <strong>Accounting Periods:</strong> Financial year matches calendar year (Jan 1 - Dec 31)
-                </p>
-              </div>
-              <div className="flex items-start gap-2">
-                <CheckCircle className="h-4 w-4 text-blue-600 mt-0.5 flex-shrink-0" />
-                <p>
-                  <strong>Compliance:</strong> All transactions follow double-entry bookkeeping (Débito/Crédito) principles
-                </p>
-              </div>
+            <CardContent>
+              <OpeningBalances data={data} act={act} />
             </CardContent>
           </Card>
         </TabsContent>
@@ -1208,7 +1019,7 @@ export default function ChartOfAccounts() {
               <CardDescription>Track customer invoices, payments, and outstanding balances</CardDescription>
             </CardHeader>
             <CardContent>
-              <InvoiceRegister />
+              <InvoiceRegister invoices={data.invoices} act={act} />
             </CardContent>
           </Card>
         </TabsContent>
@@ -1224,7 +1035,7 @@ export default function ChartOfAccounts() {
               <CardDescription>Manage vendor bills and supplier payments</CardDescription>
             </CardHeader>
             <CardContent>
-              <BillsRegister />
+              <BillsRegister bills={data.bills} act={act} />
             </CardContent>
           </Card>
         </TabsContent>
@@ -1240,7 +1051,7 @@ export default function ChartOfAccounts() {
               <CardDescription>Profit &amp; Loss, Balance Sheet, and AR Aging reports</CardDescription>
             </CardHeader>
             <CardContent>
-              <FinancialReports />
+              <FinancialReports transactions={data.transactions} invoices={data.invoices} />
             </CardContent>
           </Card>
         </TabsContent>
@@ -1256,7 +1067,7 @@ export default function ChartOfAccounts() {
               <CardDescription>Generate and export customer account statements</CardDescription>
             </CardHeader>
             <CardContent>
-              <CustomerStatements />
+              <CustomerStatements invoices={data.invoices} />
             </CardContent>
           </Card>
         </TabsContent>
@@ -1274,7 +1085,7 @@ export default function ChartOfAccounts() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <CustomerCurrentAccount />
+              <CustomerCurrentAccount customers={data.customers} invoices={data.invoices} act={act} />
             </CardContent>
           </Card>
         </TabsContent>
@@ -1353,7 +1164,7 @@ export default function ChartOfAccounts() {
                             className="w-full rounded border border-slate-300 px-2 py-1 text-sm"
                           >
                             <option value="">Select...</option>
-                            {CHART_OF_ACCOUNTS.filter(acc => !acc.parentCode).map(acc => (
+                            {postableAccounts.map(acc => (
                               <option key={acc.code} value={acc.code}>
                                 {acc.code} - {acc.name}
                               </option>
@@ -1435,6 +1246,8 @@ export default function ChartOfAccounts() {
               )}
             </div>
 
+            {actionError && <p role="alert" className="text-sm text-red-700">{actionError}</p>}
+
             {/* Actions */}
             <div className="flex justify-end gap-2 pt-4 border-t">
               <Button variant="outline" onClick={() => setShowNewEntryDialog(false)}>
@@ -1442,7 +1255,7 @@ export default function ChartOfAccounts() {
               </Button>
               <Button
                 onClick={saveNewTransaction}
-                disabled={!validateTransaction(newEntryData.entries).isValid || newEntryData.entries.length === 0}
+                disabled={saving || !validateTransaction(newEntryData.entries).isValid || newEntryData.entries.length === 0}
               >
                 <CheckCircle className="h-4 w-4 mr-2" />
                 Post Transaction
@@ -1461,27 +1274,36 @@ export default function ChartOfAccounts() {
               Confirm Period Closing
             </DialogTitle>
             <DialogDescription>
-              This will create closing entries for all revenue and expense accounts. This action cannot be undone.
+              This closes the books up to the end of the chosen month. This action cannot be undone.
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4">
             <div className="p-4 bg-orange-50 border border-orange-200 rounded-lg">
               <p className="text-sm text-orange-700">
-                Are you sure you want to close the current accounting period? This will:
+                Are you sure? This will:
               </p>
               <ul className="text-sm text-orange-700 mt-2 space-y-1 ml-4 list-disc">
                 <li>Zero out all revenue and expense accounts</li>
                 <li>Transfer the net income to equity</li>
                 <li>Create a permanent closing journal entry</li>
+                <li>Lock the month, so nothing more can be posted into it</li>
               </ul>
             </div>
+
+            <label className="block text-sm font-medium text-slate-700">
+              Month to close
+              <input type="month" aria-label="Month to close" value={closingPeriod} onChange={e => setClosingPeriod(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 px-4 py-2 text-sm" />
+            </label>
+
+            {actionError && <p role="alert" className="text-sm text-red-700">{actionError}</p>}
 
             <div className="flex justify-end gap-2">
               <Button variant="outline" onClick={() => setShowClosingDialog(false)}>
                 Cancel
               </Button>
-              <Button onClick={executeClosing} className="bg-orange-600 hover:bg-orange-700">
+              <Button onClick={executeClosing} disabled={saving} className="bg-orange-600 hover:bg-orange-700">
                 <Lock className="h-4 w-4 mr-2" />
                 Confirm Closing
               </Button>

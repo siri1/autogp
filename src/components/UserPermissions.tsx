@@ -54,6 +54,7 @@ const MODULE_LABELS: Record<ModuleId, string> = {
   kpis:         'Workshop KPIs',
   reporting:    'Reports & Analytics',
   accounting:   'Accounting',
+  aftersales:   'Workshop Ledger',
   settings:     'Settings',
   users:        'User & Permissions',
   branches:     'Branches & Garages',

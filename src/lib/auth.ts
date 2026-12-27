@@ -22,6 +22,7 @@ export type ModuleId =
   | 'kpis'
   | 'reporting'
   | 'accounting'
+  | 'aftersales'
   | 'settings'
   | 'users'
   | 'branches'
@@ -52,8 +53,8 @@ export const ROLE_MODULES: Record<Role, ModuleId[] | 'all'> = {
     'maintenance',
   ],
   mechanic: ['clocking'],
-  parts_staff: ['parts', 'maintenance'],
-  accountant: ['dashboard', 'accounting', 'quotations', 'reporting'],
+  parts_staff: ['parts', 'maintenance', 'aftersales'],
+  accountant: ['dashboard', 'accounting', 'quotations', 'reporting', 'aftersales'],
   manager: ['dashboard', 'workflow', 'kpis', 'reporting', 'customers', 'vehicles', 'in-service'],
 };
 
@@ -97,7 +98,7 @@ export function getAllModules(): ModuleId[] {
   return [
     'dashboard', 'workflow', 'appointments', 'inspection', 'clocking',
     'customers', 'vehicles', 'in-service', 'quotations', 'parts',
-    'maintenance', 'kpis', 'reporting', 'accounting', 'settings', 'users', 'branches',
+    'maintenance', 'kpis', 'reporting', 'aftersales', 'accounting', 'settings', 'users', 'branches',
   ];
 }
 

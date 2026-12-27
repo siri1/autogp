@@ -83,9 +83,16 @@ model User {
   technicianAppointments Appointment[] @relation("AppointmentTechnician")
   advisorAppointments    Appointment[] @relation("AppointmentAdvisor")
 
+  // Job relationships
+  technicianJobs Job[] @relation("JobTechnician")
+  advisorJobs    Job[] @relation("JobAdvisor")
+
   // Clocking relationships
   mechanicProfile MechanicProfile?
   clockingEntries ClockEntry[]     @relation("MechanicClocking")
+
+  // Branch relationships
+  managedBranches Branch[]
 }
 
 model MechanicProfile {
@@ -115,11 +122,18 @@ model Customer {
   invoices         Invoice[]
   agedDebts        AgedDebt[]
   appointments     Appointment[]
+  jobs             Job[]
+  quotations       Quotation[]
+  inspections      VehicleInspection[]
 }
 
 model Appointment {
   id                Int    @id @default(autoincrement())
   appointmentNumber String @unique
+
+  // Branch & Multi-tenancy
+  branchId      Int?
+  branch        Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
 
   // Schedule
   date     DateTime
@@ -129,13 +143,13 @@ model Appointment {
   // Customer & Vehicle References
   customerId    Int
   customer      Customer @relation(fields: [customerId], references: [id])
-  customerName  String // Denormalized for display
-  customerPhone String
+  customerName  String @default("") // Denormalized for display
+  customerPhone String @default("")
   customerEmail String?
   vehicleId     Int?
   vehicle       Vehicle? @relation(fields: [vehicleId], references: [id])
-  vehicleMake   String // Denormalized for display
-  vehicleModel  String // Denormalized for display
+  vehicleMake   String @default("") // Denormalized for display
+  vehicleModel  String @default("") // Denormalized for display
   vehiclePlate  String
 
   // Status & Workflow
@@ -145,10 +159,10 @@ model Appointment {
   // Staff Assignment
   assignedTechnicianId   Int?
   assignedTechnician     User?   @relation("AppointmentTechnician", fields: [assignedTechnicianId], references: [id])
-  assignedTechnicianName String? // Denormalized for display
+  assignedTechnicianName String?
   serviceAdvisorId       Int?
   serviceAdvisor         User?   @relation("AppointmentAdvisor", fields: [serviceAdvisorId], references: [id])
-  serviceAdvisorName     String? // Denormalized for display
+  serviceAdvisorName     String?
   bayNumber              Int?
 
   // Linked Records
@@ -171,13 +185,16 @@ model Appointment {
   damageNotes          String?   @db.Text // Pre-existing damage observations (deprecated: use damageMarkers)
   damageMarkers        Json? // [{ zone: string, type: string, severity: string, notes: string }]
   receivedByUserId     Int? // Receptionist/staff who received the vehicle
-  receivedByName       String? // Denormalized for display
+  receivedByName       String?
   customerSignature    String?   @db.Text // Base64-encoded signature image
   receptionCompletedAt DateTime? // When car reception sheet was completed
 
   // Workflow Gates
   inspectionCompleted Boolean @default(false)
   quotationApproved   Boolean @default(false)
+
+  // Soft Delete
+  deletedAt     DateTime?
 
   // Timestamps
   createdDate   String // Keep for backward compatibility
@@ -193,6 +210,8 @@ model Appointment {
   @@index([status])
   @@index([assignedTechnicianId])
   @@index([customerId])
+  @@index([branchId])
+  @@index([deletedAt])
 }
 
 enum QuotationStatus {
@@ -233,12 +252,17 @@ model Quotation {
   date            String
   validUntil      String
   customerId      Int
-  customerName    String
+  customerName    String          @default("")
   customerPhone   String?
   customerEmail   String?
-  vehicleMake     String
-  vehicleModel    String
-  vehiclePlate    String
+  vehicleMake     String          @default("")
+  vehicleModel    String          @default("")
+  vehiclePlate    String          @default("")
+  customer        Customer        @relation(fields: [customerId], references: [id])
+  vehicleId       Int?
+  vehicle         Vehicle?        @relation(fields: [vehicleId], references: [id])
+  appointmentId   Int? @unique
+  appointment     Appointment?
   items           Json            @default("[]")
   subtotal        Float           @default(0)
   vatRate         Float           @default(0.14)
@@ -248,22 +272,24 @@ model Quotation {
   status          QuotationStatus @default(draft)
   createdBy       String
   approvedDate    String?
-
-  // Appointment relationship (back-reference)
-  appointment Appointment?
 }
 
 model Job {
   id                      Int                 @id @default(autoincrement())
   jobNumber               String              @unique
+  branchId                Int?
+  branch                  Branch?             @relation(fields: [branchId], references: [id], onDelete: SetNull)
   quotationId             Int?
   quotationNumber         String?
   customerId              Int
-  customerName            String
-  vehicleMake             String
-  vehicleModel            String
+  customer                Customer            @relation(fields: [customerId], references: [id])
+  customerName            String @default("")
+  vehicleId               Int?
+  vehicle                 Vehicle?            @relation(fields: [vehicleId], references: [id])
+  vehicleMake             String @default("")
+  vehicleModel            String @default("")
   vehiclePlate            String
-  startDate               String
+  startDate              String
   estimatedCompletionDate String
   actualCompletionDate    String?
   closedAt                DateTime?
@@ -273,8 +299,10 @@ model Job {
   fuelLevelOnArrival      String? // "E" | "1/4" | "1/2" | "3/4" | "F"
   damageMarkers           Json? // [{ zone: string, type: string, severity: string, notes: string }]
   assignedTechnicianId    Int?
+  assignedTechnician      User?               @relation("JobTechnician", fields: [assignedTechnicianId], references: [id])
   assignedTechnicianName  String?
   serviceAdvisorId        Int?
+  serviceAdvisor          User?               @relation("JobAdvisor", fields: [serviceAdvisorId], references: [id])
   serviceAdvisorName      String?
   items                   Json                @default("[]")
   subtotal                Decimal             @default(0)
@@ -286,6 +314,8 @@ model Job {
   allocations             PaymentAllocation[]
   paymentStatus           String              @default("unpaid")
   mergeLog                String?             @db.Text
+  wipLines                WipLine[]
+  deletedAt               DateTime?
 
   // Appointment relationship (back-reference)
   appointment Appointment?
@@ -293,18 +323,23 @@ model Job {
   // Clocking relationships
   clockingEntries ClockEntry[]
   timeCharges     TimeCharge[] @relation("TimeCharges")
+
+  @@index([branchId])
+  @@index([deletedAt])
 }
 
 model Invoice {
   id               Int                 @id @default(autoincrement())
   invoiceNumber    String              @unique
+  branchId         Int?
+  branch           Branch?             @relation(fields: [branchId], references: [id], onDelete: SetNull)
   jobId            Int                 @unique
   job              Job                 @relation(fields: [jobId], references: [id], onDelete: Cascade)
   customerId       Int
-  customer         Customer            @relation(fields: [customerId], references: [id])
-  customerName     String
-  jobNumber        String
+  customerName     String              @default("")
+  jobNumber        String              @default("")
   vehicleReg       String              @default("")
+  customer         Customer            @relation(fields: [customerId], references: [id])
   subtotal         Decimal             @default(0)
   taxAmount        Decimal             @default(0)
   total            Decimal             @default(0)
@@ -317,16 +352,23 @@ model Invoice {
   paymentNotes     String?
   paymentReference String?
   notes            String?
+  deletedAt        DateTime?
   payments         Payment[]
   allocations      PaymentAllocation[]
   agedDebt         AgedDebt?
   createdAt        DateTime            @default(now())
   updatedAt        DateTime            @updatedAt
+
+  @@index([branchId])
+  @@index([deletedAt])
+  @@index([customerId])
 }
 
 model Payment {
   id            Int                 @id @default(autoincrement())
   paymentNumber String              @unique
+  branchId      Int?
+  branch        Branch?             @relation(fields: [branchId], references: [id], onDelete: SetNull)
   invoiceId     Int
   invoice       Invoice             @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   customerId    Int
@@ -336,9 +378,13 @@ model Payment {
   reference     String?
   receiptNumber String              @unique
   notes         String?
+  deletedAt     DateTime?
   allocations   PaymentAllocation[]
   createdAt     DateTime            @default(now())
   updatedAt     DateTime            @updatedAt
+
+  @@index([branchId])
+  @@index([deletedAt])
 }
 
 model PaymentAllocation {
@@ -381,25 +427,35 @@ model CustomerAccount {
 }
 
 model Part {
-  id            Int    @id @default(autoincrement())
-  partNumber    String @unique
+  id            Int     @id @default(autoincrement())
+  partNumber    String  @unique
+  branchId      Int?
+  branch        Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
   name          String
   description   String
   category      String
   manufacturer  String
   supplierId    Int
-  supplierName  String
-  currentStock  Int    @default(0)
-  minimumStock  Int    @default(0)
-  maximumStock  Int    @default(0)
-  reorderPoint  Int    @default(0)
+  supplierName  String   @default("")
+  supplier      Supplier @relation(fields: [supplierId], references: [id])
+  currentStock  Int     @default(0)
+  minimumStock  Int     @default(0)
+  maximumStock  Int     @default(0)
+  reorderPoint  Int     @default(0)
   unit          String
-  costPrice     Float  @default(0)
-  sellPrice     Float  @default(0)
+  costPrice     Float   @default(0)
+  sellPrice     Float   @default(0)
   location      String
-  status        String @default("in-stock")
+  status        String  @default("in-stock")
   lastRestocked String
   lastSold      String
+  deletedAt     DateTime?
+  wipLines      WipLine[]
+  purchaseLines PurchaseLine[]
+  checkLines    StockCheckLine[]
+
+  @@index([branchId])
+  @@index([deletedAt])
 }
 
 model Supplier {
@@ -411,6 +467,9 @@ model Supplier {
   address        String
   rating         Float  @default(0)
   totalPurchases Float  @default(0)
+  orders         PurchaseOrder[]
+  invoices       SupplierInvoice[]
+  parts          Part[]
 }
 
 model StockMovement {
@@ -443,6 +502,9 @@ model Vehicle {
   firstRegistered String
   notes           String?
   appointments    Appointment[]
+  jobs            Job[]
+  quotations      Quotation[]
+  inspections     VehicleInspection[]
 
   // Clocking relationships
   clockingEntries ClockEntry[]
@@ -454,18 +516,21 @@ model VehicleInspection {
   date                    String
   time                    String
   customerId              Int?
-  customerName            String
+  customerName            String  @default("")
   customerPhone           String?
+  vehicleMake             String  @default("")
+  vehicleModel            String  @default("")
+  technicianName          String  @default("")
+  serviceAdvisorName      String?
+  customer                Customer? @relation(fields: [customerId], references: [id])
   vehiclePlate            String
-  vehicleMake             String
-  vehicleModel            String
+  vehicleId               Int?
+  vehicle                 Vehicle? @relation(fields: [vehicleId], references: [id])
   vehicleYear             Int?
   mileage                 Int     @default(0)
   fuelLevel               String  @default("1/2")
   damageMarkers           Json    @default("[]")
   generalNotes            String  @default("")
-  technicianName          String
-  serviceAdvisorName      String?
   serviceAdvisorSignature String?
   customerSignature       String?
   status                  String  @default("draft")
@@ -539,7 +604,7 @@ model PartsQuote {
   quoteNumber   String  @unique
   date          String
   validUntil    String
-  customerName  String
+  customerName  String @default("")
   customerPhone String?
   items         Json    @default("[]")
   subtotal      Float   @default(0)
@@ -554,6 +619,8 @@ model PartsQuote {
 
 model ClockEntry {
   id           Int            @id @default(autoincrement())
+  branchId     Int?
+  branch       Branch?        @relation(fields: [branchId], references: [id], onDelete: SetNull)
   jobId        Int
   job          Job            @relation(fields: [jobId], references: [id], onDelete: Cascade)
   mechanicId   Int
@@ -568,6 +635,7 @@ model ClockEntry {
   frtHours     Float          @default(0)
   actualHours  Float?
   overageHours Float?
+  deletedAt    DateTime?
   activities   TimeActivity[]
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
@@ -576,6 +644,8 @@ model ClockEntry {
   @@unique([mechanicId], where: { status: "OPEN" })
   @@index([jobId])
   @@index([vehicleId])
+  @@index([branchId])
+  @@index([deletedAt])
 }
 
 model TimeActivity {
@@ -612,4 +682,179 @@ model TimeCharge {
 
   @@index([jobId])
   @@index([clockEntryId])
+}
+
+model AuditLog {
+  id             BigInt      @id @default(autoincrement())
+  entityType     String      @db.VarChar(50)
+  entityId       Int
+  action         String      @db.VarChar(20)
+  oldValues      Json?
+  newValues      Json?
+  changedFields  String[]
+  userId         Int?
+  username       String?     @db.VarChar(255)
+  createdAt      DateTime    @default(now())
+  ipAddress      String?     @db.Inet
+  userAgent      String?     @db.Text
+  correlationId  String?     @unique @db.Uuid
+
+  @@index([entityType, entityId])
+  @@index([userId, createdAt])
+  @@index([action, createdAt])
+  @@index([correlationId])
+}
+
+model Branch {
+  id            Int       @id @default(autoincrement())
+  name          String    @db.VarChar(100)
+  code          String    @unique @db.VarChar(20)
+  address       String?   @db.VarChar(255)
+  city          String?   @db.VarChar(100)
+  phone         String?   @db.VarChar(20)
+  email         String?   @db.VarChar(100)
+  managerId     Int?
+  manager       User?     @relation(fields: [managerId], references: [id], onDelete: SetNull)
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  deletedAt     DateTime?
+
+  // Relations
+  appointments  Appointment[]
+  jobs          Job[]
+  invoices      Invoice[]
+  payments      Payment[]
+  parts         Part[]
+  clockEntries  ClockEntry[]
+
+  @@index([code])
+  @@index([managerId])
+  @@index([deletedAt])
+}
+
+// ── Aftersales & finance core (modelled on Autoline SO, SM, PC, SC, PL, NL) ──
+
+model WipLine {
+  id           Int            @id @default(autoincrement())
+  jobId        Int
+  job          Job            @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  type         String // part | labour
+  partId       Int?
+  part         Part?          @relation(fields: [partId], references: [id], onDelete: SetNull)
+  description  String
+  quantity     Float          @default(1) // labour: hours
+  unitPrice    Float          @default(0)
+  unitCost     Float          @default(0)
+  progress     String         @default("P") // P pick, S backorder, R reserved, X issued, B booked, C complete
+  invStatus    String         @default("I") // I to invoice, H held, X invoiced
+  purchaseLine PurchaseLine[]
+  createdAt    DateTime       @default(now())
+
+  @@index([jobId])
+}
+
+model PurchaseOrder {
+  id         Int              @id @default(autoincrement())
+  poNumber   String           @unique
+  supplierId Int
+  supplier   Supplier         @relation(fields: [supplierId], references: [id])
+  status     String           @default("O") // O on order, R received, X verified
+  createdAt  DateTime         @default(now())
+  receivedAt DateTime?
+  lines      PurchaseLine[]
+  invoice    SupplierInvoice?
+}
+
+model PurchaseLine {
+  id        Int           @id @default(autoincrement())
+  orderId   Int
+  order     PurchaseOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  partId    Int
+  part      Part          @relation(fields: [partId], references: [id])
+  quantity  Int
+  costPrice Float         @default(0)
+  wipLineId Int?
+  wipLine   WipLine?      @relation(fields: [wipLineId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+}
+
+model SupplierInvoice {
+  id         Int           @id @default(autoincrement())
+  supplierId Int
+  supplier   Supplier      @relation(fields: [supplierId], references: [id])
+  orderId    Int           @unique
+  order      PurchaseOrder @relation(fields: [orderId], references: [id])
+  reference  String
+  net        Float
+  vat        Float         @default(0)
+  total      Float
+  variance   Float         @default(0)
+  status     String        @default("") // "" outstanding, P paid
+  issuedAt   DateTime      @default(now())
+  paidAt     DateTime?
+
+  @@unique([supplierId, reference])
+}
+
+model StockCheck {
+  id        Int              @id @default(autoincrement())
+  status    String           @default("open") // open | updated
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  lines     StockCheckLine[]
+}
+
+model StockCheckLine {
+  id      Int        @id @default(autoincrement())
+  checkId Int
+  check   StockCheck @relation(fields: [checkId], references: [id], onDelete: Cascade)
+  partId  Int
+  part    Part       @relation(fields: [partId], references: [id], onDelete: Cascade)
+  frozen  Int
+  counted Int?
+  avgCost Float      @default(0)
+
+  @@index([checkId])
+}
+
+// Posting buffer. Nothing is in the ledger until its daybook has been processed.
+model Posting {
+  id          Int      @id @default(autoincrement())
+  date        DateTime @default(now())
+  module      String // SO, PC, SC, SL, PL, SM, NL
+  reference   String
+  description String
+  account     String
+  debit       Decimal  @default(0) @db.Decimal(18, 2)
+  credit      Decimal  @default(0) @db.Decimal(18, 2)
+  status      String   @default("") // "" waiting, P processed, W withheld
+  daybook     Int?
+
+  @@index([reference])
+  @@index([account])
+  @@index([status])
+}
+
+model AccountingPeriod {
+  id       Int      @id @default(autoincrement())
+  period   String   @unique // YYYY-MM
+  closedAt DateTime @default(now())
+}
+
+/// Expense bill (rent, utilities...). Parts are bought through PurchaseOrder.
+model VendorBill {
+  id          Int      @id @default(autoincrement())
+  billNumber  String   @unique
+  vendorName  String
+  date        String
+  dueDate     String
+  category    String
+  description String
+  subtotal    Float
+  vat         Float    @default(0)
+  total       Float
+  amountPaid  Float    @default(0)
+  createdAt   DateTime @default(now())
 }

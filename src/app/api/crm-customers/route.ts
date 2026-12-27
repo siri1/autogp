@@ -1,55 +1,74 @@
 import { NextResponse } from 'next/server';
 import { SAMPLE_CRM_CUSTOMERS } from '@/lib/crm-data';
 import createPrisma from '@/lib/db';
+import { mirrorCustomer, pick, resetSequence } from '@/lib/persist';
 
 export async function GET() {
   if (!process.env.DATABASE_URL) return NextResponse.json(SAMPLE_CRM_CUSTOMERS);
+  const prisma = createPrisma();
   try {
-    const prisma = createPrisma();
-    const rows = await prisma.cRMCustomer.findMany({ orderBy: { id: 'asc' } });
+    let rows = await prisma.cRMCustomer.findMany({ orderBy: { id: 'asc' } });
+    if (!rows.length) {
+      // first run: build the CRM from customers already on file, keeping ids
+      const customers = await prisma.customer.findMany({ orderBy: { id: 'asc' } });
+      if (customers.length) {
+        await prisma.cRMCustomer.createMany({
+          data: customers.map(c => {
+            const [firstName, ...rest] = c.name.split(' ');
+            return {
+              id: c.id, firstName, lastName: rest.join(' '), email: c.email, phone: '',
+              customerSince: c.createdAt.toISOString().split('T')[0],
+            };
+          }),
+          skipDuplicates: true,
+        });
+        await resetSequence(prisma, 'CRMCustomer');
+        rows = await prisma.cRMCustomer.findMany({ orderBy: { id: 'asc' } });
+      }
+    }
+    return NextResponse.json(rows);
+  } catch (e) {
+    console.error('CRM Customer load error:', e);
+    return NextResponse.json({ error: 'Failed to load customers' }, { status: 500 });
+  } finally {
     await prisma.$disconnect();
-    return NextResponse.json(rows.length ? rows : SAMPLE_CRM_CUSTOMERS);
-  } catch {
-    return NextResponse.json(SAMPLE_CRM_CUSTOMERS);
   }
 }
 
+const FIELDS = [
+  'firstName', 'lastName', 'email', 'phone', 'whatsapp', 'address', 'city', 'idNumber', 'company',
+  'vatNumber', 'status', 'customerSince', 'lastContact', 'nextFollowUp', 'preferredContact', 'tags', 'notes',
+] as const;
+
 export async function POST(req: Request) {
   if (!process.env.DATABASE_URL) return NextResponse.json({ ok: true });
+  const prisma = createPrisma();
   try {
     const items = await req.json();
-    const prisma = createPrisma();
+    if (!Array.isArray(items)) return NextResponse.json({ error: 'Expected an array' }, { status: 400 });
 
-    // Validate and transform customers to ensure required fields exist
-    // Use index to create unique emails for customers without one
-    const validCustomers = items.map((c: any, idx: number) => ({
-      firstName: c.firstName || 'Unknown',
-      lastName: c.lastName || '',
-      email: c.email || `customer-${Date.now()}-${idx}@unknown.com`,
-      phone: c.phone || '',
-      whatsapp: c.whatsapp || null,
-      address: c.address || null,
-      city: c.city || null,
-      idNumber: c.idNumber || null,
-      company: c.company || null,
-      vatNumber: c.vatNumber || null,
-      status: c.status || 'active',
-      customerSince: c.customerSince || new Date().toISOString().split('T')[0],
-      lastContact: c.lastContact || null,
-      nextFollowUp: c.nextFollowUp || null,
-      preferredContact: c.preferredContact || 'phone',
-      tags: c.tags || [],
-      notes: c.notes || [],
-    }));
+    for (const item of items) {
+      const id = Number(item.id);
+      if (!Number.isInteger(id) || id <= 0 || id > 2147483647) continue;
+      const data = pick(item, FIELDS);
+      data.firstName ||= 'Unknown';
+      data.lastName ??= '';
+      data.email ||= `customer-${id}@unknown.invalid`;
+      data.phone ??= '';
+      data.customerSince ||= new Date().toISOString().split('T')[0];
+      const clash = await prisma.cRMCustomer.findFirst({ where: { email: data.email, NOT: { id } } });
+      if (clash) data.email = `crm${id}.${data.email}`;
 
-    await prisma.$transaction([
-      prisma.cRMCustomer.deleteMany(),
-      prisma.cRMCustomer.createMany({ data: validCustomers }),
-    ]);
-    await prisma.$disconnect();
+      const saved = await prisma.cRMCustomer.upsert({ where: { id }, create: { id, ...data }, update: data });
+      await mirrorCustomer(prisma, saved);
+    }
+    await resetSequence(prisma, 'CRMCustomer');
+    await resetSequence(prisma, 'Customer');
     return NextResponse.json({ ok: true });
   } catch (e) {
     console.error('CRM Customer save error:', e);
     return NextResponse.json({ error: String(e) }, { status: 500 });
+  } finally {
+    await prisma.$disconnect();
   }
 }

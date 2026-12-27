@@ -57,6 +57,7 @@ import type { MaintenancePack } from '@/lib/maintenance-packs';
 import PartsPickerDialog from '@/components/PartsPickerDialog';
 import LabourPickerDialog from '@/components/LabourPickerDialog';
 import CustomerAccountStatus from '@/components/CustomerAccountStatus';
+import ClockInModal from '@/components/clocking/ClockInModal';
 
 interface QuotationsJobsProps {
   onInvoiceCreated?: (transaction: AccountingTransaction) => void;
@@ -116,6 +117,10 @@ export default function QuotationsJobs({
   const [jobItems, setJobItems] = useState<QuotationItem[]>([]);
   const [showJobPartsPicker, setShowJobPartsPicker] = useState(false);
   const [showJobLabourPicker, setShowJobLabourPicker] = useState(false);
+
+  // Clock-in modal
+  const [showClockInModal, setShowClockInModal] = useState(false);
+  const [selectedJobForClock, setSelectedJobForClock] = useState<Job | null>(null);
 
   const today = new Date().toISOString().split('T')[0];
 
@@ -944,15 +949,29 @@ export default function QuotationsJobs({
                         )}
 
                         {job.status === 'in-progress' && (
-                          <Button
-                            onClick={() => updateJobStatus(job.id, 'completed')}
-                            variant="outline"
-                            size="sm"
-                            className="text-green-600"
-                          >
-                            <CheckCircle className="h-4 w-4 mr-2" />
-                            Complete
-                          </Button>
+                          <>
+                            <Button
+                              onClick={() => {
+                                setSelectedJobForClock(job);
+                                setShowClockInModal(true);
+                              }}
+                              variant="outline"
+                              size="sm"
+                              className="text-blue-600"
+                            >
+                              <Clock className="h-4 w-4 mr-2" />
+                              Clock In/Out
+                            </Button>
+                            <Button
+                              onClick={() => updateJobStatus(job.id, 'completed')}
+                              variant="outline"
+                              size="sm"
+                              className="text-green-600"
+                            >
+                              <CheckCircle className="h-4 w-4 mr-2" />
+                              Complete
+                            </Button>
+                          </>
                         )}
 
                         {job.status === 'completed' && (
@@ -1520,6 +1539,29 @@ export default function QuotationsJobs({
         packs={maintenancePacks}
         onAdd={addJobPickedItems}
       />
+
+      {/* Clock-in Modal */}
+      {selectedJobForClock && (
+        <ClockInModal
+          isOpen={showClockInModal}
+          onOpenChange={setShowClockInModal}
+          jobs={[selectedJobForClock].map(job => ({
+            id: job.id,
+            jobNumber: job.jobNumber,
+            vehicleId: vehicles.find(v => v.plate === job.vehiclePlate)?.id || 0,
+            vehicle: {
+              id: vehicles.find(v => v.plate === job.vehiclePlate)?.id || 0,
+              plate: job.vehiclePlate,
+              make: job.vehicleMake,
+              model: job.vehicleModel
+            }
+          }))}
+          onClockIn={() => {
+            setShowClockInModal(false);
+            setSelectedJobForClock(null);
+          }}
+        />
+      )}
     </div>
   );
 }

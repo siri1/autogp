@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { SAMPLE_IN_SERVICE } from '@/components/VehiclesInService';
 import createPrisma from '@/lib/db';
+import { pick } from '@/lib/persist';
 
 export async function GET() {
   if (!process.env.DATABASE_URL) return NextResponse.json([]);
@@ -42,8 +43,9 @@ export async function POST(req: Request) {
 
     const prisma = createPrisma();
 
-    // Check for active jobs with same plate (different jobNumber)
+    // Check for active jobs with same plate, for newly arriving vehicles only
     for (const vis of items) {
+      if (await prisma.vehicleInService.findFirst({ where: { jobNumber: vis.jobNumber } })) continue;
       const activeJob = await prisma.job.findFirst({
         where: {
           vehiclePlate: { equals: vis.plate, mode: 'insensitive' },
@@ -70,7 +72,12 @@ export async function POST(req: Request) {
     // Upsert instead of delete-all - preserve existing records
     let created = 0, updated = 0;
 
-    for (const vis of items) {
+    for (const item of items) {
+      const vis = pick(item, [
+        'jobNumber', 'plate', 'make', 'model', 'year', 'ownerName', 'ownerPhone', 'technicianName', 'bayNumber',
+        'serviceType', 'stage', 'entryDate', 'entryTime', 'estimatedCompletion', 'notes', 'pendingJobItems',
+        'bookedDate', 'appointmentId', 'inspectionId',
+      ] as const);
       const existing = await prisma.vehicleInService.findFirst({
         where: { jobNumber: vis.jobNumber }
       });

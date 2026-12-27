@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import { quickExcelExport } from '@/lib/advanced-excel-export';
 import { generateSafeId } from '@/lib/id-utils';
+import { loadAppointments } from '@/lib/load-records';
 import { type CRMCustomer, fullName } from '@/lib/crm-data';
 import { type MaintenancePack } from '@/lib/maintenance-packs';
 import { type VehicleInspection } from '@/lib/vehicle-inspection';
@@ -374,7 +375,7 @@ export default function AppointmentBooking({
   const [receptionApt, setReceptionApt] = useState<Appointment | null>(null);
 
   const [newAppointment, setNewAppointment] = useState<Partial<Appointment>>({
-    date: today(), time: '09:00', duration: 2, status: AppointmentStatus.MARCACAO,
+    date: today(), time: '09:00', duration: 60, status: AppointmentStatus.MARCACAO, serviceType: 'GENERAL_SERVICE',
   });
 
   // Customer / vehicle picker state
@@ -521,18 +522,32 @@ export default function AppointmentBooking({
 
   // ── Appointment CRUD ──────────────────────────────────────────────────────
 
-  const generateAppointmentNumber = () => {
-    const year = new Date().getFullYear();
-    return `APT-${year}-${String(appointments.length + 1).padStart(3, '0')}`;
+  const [savingAppointment, setSavingAppointment] = useState(false);
+  const submitAppointment = async () => {
+    setSavingAppointment(true);
+    try {
+      await saveAppointment();
+    } finally {
+      setSavingAppointment(false);
+    }
   };
 
   const saveAppointment = async () => {
+    // Validate required fields
+    if (!newAppointment.serviceType || newAppointment.serviceType === '') {
+      onAppointmentErrorChange?.({
+        type: 'VALIDATION',
+        message: 'Por favor, selecione um tipo de serviço antes de continuar.'
+      });
+      alert('Por favor, selecione um tipo de serviço.');
+      return;
+    }
+
     // Create appointment object without ID (will be assigned by database)
     // Convert date to proper ISO format for database
     const dateObj = new Date(newAppointment.date! + 'T00:00:00.000Z');
 
     const aptData: any = {
-      appointmentNumber: generateAppointmentNumber(),
       date: dateObj,
       time: newAppointment.time!,
       duration: newAppointment.duration!,
@@ -557,12 +572,11 @@ export default function AppointmentBooking({
       aptData.assignedTechnicianId = newAppointment.assignedTechnicianId;
       aptData.assignedTechnicianName = newAppointment.assignedTechnicianName;
     }
-    if (newAppointment.serviceAdvisorId && newAppointment.serviceAdvisorId > 0) {
-      aptData.serviceAdvisorId = newAppointment.serviceAdvisorId;
-      aptData.serviceAdvisorName = newAppointment.serviceAdvisorName;
-    }
+    // Note: Don't send serviceAdvisorId - it's optional and causes foreign key errors if invalid
+    // Service advisor can be assigned after appointment creation if needed
 
-    // Persist to database first
+    // Persist to database first. The server assigns the appointment number.
+    let appointmentNumber = '';
     try {
       const response = await fetch('/api/appointments', {
         method: 'POST',
@@ -571,23 +585,43 @@ export default function AppointmentBooking({
       });
 
       if (!response.ok) {
-        const error = await response.json();
-        alert(`Erro ao criar marcação: ${error.error || 'Unknown error'}`);
+        let errorMsg = 'Unknown error';
+        try {
+          const error = await response.json();
+          errorMsg = error.errors?.join('; ') || error.error || error.message || 'Unknown error';
+        } catch {
+          errorMsg = `Server error (${response.status})`;
+        }
+        alert(`Erro ao criar marcação: ${errorMsg}`);
+        onAppointmentErrorChange?.({
+          type: 'SERVER_ERROR',
+          message: `Erro ao criar marcação: ${errorMsg}`
+        });
         return;
       }
 
+      appointmentNumber = (await response.json()).createdNumbers?.[0] ?? '';
+
       // Re-fetch appointments from database to get the real IDs
-      const appointmentsRes = await fetch('/api/appointments');
-      const updatedAppointments = await appointmentsRes.json();
-      setAppointments(() => updatedAppointments);
+      try {
+        const updatedAppointments = await loadAppointments<Appointment>();
+        setAppointments(() => updatedAppointments);
+      } catch (refreshError) {
+        console.warn('Could not refresh appointments list:', refreshError);
+      }
     } catch (error) {
       console.error('Failed to save appointment:', error);
-      alert('Erro ao criar marcação: Falha na comunicação com servidor');
+      const errorMsg = error instanceof Error ? error.message : 'Falha na comunicação com servidor';
+      alert(`Erro ao criar marcação: ${errorMsg}`);
+      onAppointmentErrorChange?.({
+        type: 'SERVER_ERROR',
+        message: `Erro ao criar marcação: ${errorMsg}`
+      });
       return;
     }
 
     // Create final appointment object with correct data
-    const apt = aptData as Appointment;
+    const apt = { ...aptData, appointmentNumber } as Appointment;
 
     // Persist vehicle to CRM if it doesn't exist or update association
     if (pickedCustomer && pickedVehicle) {
@@ -636,7 +670,7 @@ export default function AppointmentBooking({
 
     // UI state cleanup (appointment already persisted and reloaded from database)
     setShowNewAppointmentDialog(false);
-    setNewAppointment({ date: today(), time: '09:00', duration: 2, status: AppointmentStatus.MARCACAO });
+    setNewAppointment({ date: today(), time: '09:00', duration: 60, status: AppointmentStatus.MARCACAO, serviceType: 'GENERAL_SERVICE' });
     resetPicker();
   };
 
@@ -652,11 +686,23 @@ export default function AppointmentBooking({
     // Load vehicle data from database
     try {
       const res = await fetch(`/api/vehicle-checkin?plate=${encodeURIComponent(apt.vehiclePlate)}`);
-      const data = await res.json();
-      if (data.found && data.currentMileage !== null) {
-        setLastMileage(data.currentMileage);
-        setIsExistingVehicle(true);
+      if (res.ok) {
+        try {
+          const data = await res.json();
+          if (data.found && data.currentMileage !== null) {
+            setLastMileage(data.currentMileage);
+            setIsExistingVehicle(true);
+          } else {
+            setLastMileage(null);
+            setIsExistingVehicle(false);
+          }
+        } catch (parseError) {
+          console.error('Failed to parse vehicle data response:', parseError);
+          setLastMileage(null);
+          setIsExistingVehicle(false);
+        }
       } else {
+        console.warn(`Vehicle lookup returned status ${res.status}`);
         setLastMileage(null);
         setIsExistingVehicle(false);
       }
@@ -911,6 +957,33 @@ export default function AppointmentBooking({
     }
   };
 
+  // Cancelling also cancels the linked quotation, job and invoice on the server
+  const cancelAppointment = async (apt: Appointment) => {
+    const response = await fetch(`/api/appointments/${apt.id}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'Cancelled from the appointment list' }),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      alert(`Erro ao cancelar: ${error.error || response.status}`);
+      return;
+    }
+    setAppointments(prev => prev.map(a => a.id === apt.id ? { ...a, status: AppointmentStatus.CANCELADO } : a));
+  };
+
+  const persist = async (url: string, record: object) => {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify([record]),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      alert(`Não foi possível guardar: ${error.error || response.status}`);
+    }
+  };
+
   const handleRebook = (apt: Appointment) => {
     setRebookApt(apt);
     setRebookDate(apt.date);
@@ -918,18 +991,38 @@ export default function AppointmentBooking({
     setShowRebookDialog(true);
   };
 
-  const confirmRebook = () => {
+  const confirmRebook = async () => {
     if (!rebookApt || !rebookDate) return;
-    const newApt: Appointment = {
-      ...rebookApt,
-      id: generateSafeId(),
-      appointmentNumber: `APT-${Date.now().toString().slice(-6)}`,
-      date: rebookDate,
-      time: rebookTime,
-      createdDate: today(),
-    };
-    setAppointments(prev => [...prev.map(a => a.id === rebookApt.id ? { ...a, status: AppointmentStatus.CANCELADO } : a), newApt]);
-    setShowRebookDialog(false);
+    // A new booking: no id, number or linked records carried over from the old one
+    const {
+      id, appointmentNumber, jobCardId, quotationId, walkAroundInspectionId,
+      ...details
+    } = rebookApt;
+
+    try {
+      // Cancel the old one and create the new one in the same request
+      const response = await fetch('/api/appointments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify([
+          { ...rebookApt, status: AppointmentStatus.CANCELADO },
+          { ...details, status: AppointmentStatus.MARCACAO, date: rebookDate, time: rebookTime, createdDate: today() },
+        ]),
+      });
+
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        alert(`Erro ao remarcar: ${error.error || response.status}`);
+        return;
+      }
+
+      setShowRebookDialog(false);
+      const updatedAppointments = await loadAppointments<Appointment>();
+      setAppointments(() => updatedAppointments);
+    } catch (e) {
+      console.error('Failed to rebook appointment:', e);
+      alert('Erro ao remarcar. Verifique a ligação ao servidor.');
+    }
   };
 
 
@@ -1075,6 +1168,7 @@ export default function AppointmentBooking({
   const saveJobCard = () => {
     if (!editingJob || !activeJobApt) return;
     const isNew = !jobCards[activeJobApt.id];
+    persist('/api/jobs', { ...editingJob, appointmentId: activeJobApt.id });
     setJobCards(prev => ({ ...prev, [activeJobApt.id]: editingJob }));
     setAppointments(prev => prev.map(apt =>
       apt.id === activeJobApt.id ? { ...apt, jobCardId: editingJob.id } : apt
@@ -1172,6 +1266,7 @@ export default function AppointmentBooking({
     setAppointments(prev => prev.map(apt =>
       apt.id === activeQuotationApt.id ? { ...apt, quotationId: qt.id } : apt
     ));
+    persist('/api/quotations', { ...qt, appointmentId: activeQuotationApt.id });
     if (status === 'sent') exportQuotationToPDF(qt, language);
     setShowQuotationDialog(false);
   };
@@ -1708,7 +1803,7 @@ export default function AppointmentBooking({
                                 className="text-xs text-red-600"
                                 onClick={() => {
                                   if (confirm(`Confirma o cancelamento?`)) {
-                                    setAppointments(prev => prev.map(a => a.id === apt.id ? { ...a, status: AppointmentStatus.CANCELADO } : a));
+                                    cancelAppointment(apt);
                                   }
                                 }}
                               >
@@ -2025,7 +2120,7 @@ export default function AppointmentBooking({
                             </Button>
                             <Button onClick={() => {
                               if (confirm(`Confirma o cancelamento da marcação?`)) {
-                                setAppointments(prev => prev.map(a => a.id === apt.id ? { ...a, status: AppointmentStatus.CANCELADO } : a));
+                                cancelAppointment(apt);
                               }
                             }} size="sm" variant="outline" className="text-red-600 border-red-200 hover:bg-red-50">
                               <XCircle className="h-4 w-4 mr-1" />Cancelar
@@ -2653,9 +2748,15 @@ export default function AppointmentBooking({
                 </select>
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700 mb-2">Duration (hours) *</label>
-                <input type="number" step="0.5" value={newAppointment.duration}
-                  onChange={e => setNewAppointment(p => ({ ...p, duration: parseFloat(e.target.value) }))}
+                <label className="block text-sm font-medium text-slate-700 mb-2">
+                  Duration (minutes) *
+                  <span className="text-xs text-slate-500 ml-1">(30-480)</span>
+                </label>
+                <input type="number" min="30" max="480" step="15" value={newAppointment.duration || 60}
+                  onChange={e => {
+                    const val = parseInt(e.target.value, 10);
+                    setNewAppointment(p => ({ ...p, duration: isNaN(val) ? 60 : val }));
+                  }}
                   className="w-full rounded-lg border border-slate-300 px-4 py-2 text-sm" />
               </div>
             </div>
@@ -2837,13 +2938,19 @@ export default function AppointmentBooking({
                         )}
                         <select value={newAppointment.serviceType || ''}
                           onChange={e => {
-                            const packName = e.target.value;
-                            const pack = maintenancePacks.find(p => p.name === packName);
-                            setNewAppointment(prev => ({
-                              ...prev,
-                              serviceType: pack ? pack.serviceType : prev.serviceType,
-                              estimatedCost: pack ? pack.totalAmount : prev.estimatedCost,
-                            }));
+                            const enumValue = e.target.value;
+                            console.log('Service Type selected:', enumValue);
+                            const pack = activePacks.length > 0 ? maintenancePacks.find(p => mapServiceTypeToEnum(p.category) === enumValue) : undefined;
+                            console.log('Found pack:', pack);
+                            setNewAppointment(prev => {
+                              const updated = {
+                                ...prev,
+                                serviceType: enumValue,
+                                estimatedCost: pack ? pack.totalAmount : prev.estimatedCost,
+                              };
+                              console.log('Updated newAppointment:', updated);
+                              return updated;
+                            });
                           }}
                           className="w-full rounded-lg border border-slate-300 px-4 py-2 text-sm">
                           <option value="">Select service type...</option>
@@ -2851,7 +2958,7 @@ export default function AppointmentBooking({
                             categories.map(cat => (
                               <optgroup key={cat} label={cat}>
                                 {activePacks.filter(p => p.category === cat).map(p => (
-                                  <option key={p.id} value={p.name}>{p.name}</option>
+                                  <option key={p.id} value={mapServiceTypeToEnum(p.category)}>{p.name}</option>
                                 ))}
                               </optgroup>
                             ))
@@ -2917,11 +3024,38 @@ export default function AppointmentBooking({
               </div>
             </div>
 
+            {/* Validation errors display */}
+            {appointmentError && (
+              <div className="rounded-lg bg-red-50 border border-red-200 p-3">
+                <p className="text-sm text-red-800 flex items-start gap-2">
+                  <AlertCircle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+                  <span>{appointmentError.message}</span>
+                </p>
+              </div>
+            )}
+
             <div className="flex justify-end gap-2 pt-4 border-t">
               <Button variant="outline" onClick={() => setShowNewAppointmentDialog(false)}>Cancel</Button>
               <Button
-                onClick={saveAppointment}
-                disabled={!pickedCustomer || !pickedVehicle || !newAppointment.serviceType || !newAppointment.description}
+                onClick={() => {
+                  submitAppointment();
+                }}
+                disabled={
+                  savingAppointment ||
+                  !pickedCustomer ||
+                  !pickedVehicle ||
+                  !newAppointment.serviceType ||
+                  !newAppointment.description ||
+                  !!(newAppointment.duration && (newAppointment.duration < 30 || newAppointment.duration > 480))
+                }
+                title={
+                  !pickedCustomer ? 'Select a customer' :
+                  !pickedVehicle ? 'Select a vehicle' :
+                  !newAppointment.serviceType ? 'Select a service type' :
+                  !newAppointment.description ? 'Enter a description' :
+                  (newAppointment.duration && (newAppointment.duration < 30 || newAppointment.duration > 480)) ? 'Duration must be 30-480 minutes' :
+                  'Create appointment'
+                }
               >
                 <CheckCircle className="h-4 w-4 mr-2" />Create Appointment
               </Button>

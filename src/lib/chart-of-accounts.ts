@@ -85,7 +85,10 @@ export interface Invoice {
 export type BillCategory =
   | 'parts_purchase' | 'lubricants' | 'consumables' | 'staff_costs'
   | 'electricity_water' | 'rent' | 'insurance' | 'communication'
-  | 'bank_charges' | 'other';
+  | 'bank_charges' | 'other' | 'opening_balance';
+
+/** Marks documents brought over from before; they are not sales or new costs. */
+export const OPENING_PREFIX = 'OB-';
 
 export const BILL_CATEGORY_ACCOUNT_MAP: Record<BillCategory, string> = {
   parts_purchase:   '301',
@@ -97,8 +100,12 @@ export const BILL_CATEGORY_ACCOUNT_MAP: Record<BillCategory, string> = {
   insurance:        '623',
   communication:    '624',
   bank_charges:     '651',
-  other:            '640',
+  other:            '64',
+  opening_balance:  '101',
 };
+
+/** Accounts fed only by their own module; manual journals may not touch them. */
+export const CONTROL_ACCOUNTS = ['301', '304', '401', '411', '413'];
 
 export const BILL_CATEGORY_LABELS: Record<BillCategory, string> = {
   parts_purchase:   'Parts Purchase',
@@ -111,6 +118,7 @@ export const BILL_CATEGORY_LABELS: Record<BillCategory, string> = {
   communication:    'Communication',
   bank_charges:     'Bank Charges',
   other:            'Other',
+  opening_balance:  'Opening balance',
 };
 
 export interface BillPayment {
@@ -218,6 +226,10 @@ export interface GeneralLedgerEntry {
  *          5-Financial, 6-Costs, 7-Income, 8-Results
  */
 export const CHART_OF_ACCOUNTS: Account[] = [
+  { code: '304', parentCode: '30', name: 'Work in Progress', namePortuguese: 'Trabalhos em Curso', type: 'asset', category: 'current', isActive: true, balance: 0, currency: 'AOA' },
+  { code: '413', parentCode: '41', name: 'Goods Received Not Invoiced', namePortuguese: 'Mercadorias em Conferência', type: 'liability', category: 'current', isActive: true, balance: 0, currency: 'AOA' },
+  { code: '603', parentCode: '60', name: 'Purchase Price Variance', namePortuguese: 'Desvios de Preço de Compra', type: 'expense', category: 'current', isActive: true, balance: 0, currency: 'AOA' },
+  { code: '605', parentCode: '60', name: 'Stock Write-off and Adjustments', namePortuguese: 'Quebras e Ajustes de Inventário', type: 'expense', category: 'current', isActive: true, balance: 0, currency: 'AOA' },
   // CLASS 1 - CAPITAL / EQUITY (Meios Financeiros Líquidos)
   {
     code: '10',
@@ -1263,13 +1275,14 @@ export const generateProfitLossReport = (
 ): ProfitLossReport => {
   const filtered = transactions.filter(t => t.status === 'posted' && t.date >= from && t.date <= to);
   const tb = generateTrialBalance(filtered);
-  const getAmount = (prefixes: string[]) =>
+  // sign: +1 reads an account as income (credit), -1 as cost (debit)
+  const getAmount = (prefixes: string[], sign: 1 | -1) =>
     tb.filter(e => prefixes.some(p => e.accountCode.startsWith(p)))
-      .map(e => ({ accountCode: e.accountCode, accountName: e.accountName, amount: Math.abs(e.credit - e.debit) }));
-  const revenue = getAmount(['70', '71', '75']);
-  const costOfSales = getAmount(['60']);
-  const operatingExpenses = getAmount(['61', '62', '63', '64']);
-  const financialItems = getAmount(['65', '76', '77']);
+      .map(e => ({ accountCode: e.accountCode, accountName: e.accountName, amount: sign * (e.credit - e.debit) }));
+  const revenue = getAmount(['70', '71', '75'], 1);
+  const costOfSales = getAmount(['60'], -1);
+  const operatingExpenses = getAmount(['61', '62', '63', '64'], -1);
+  const financialItems = getAmount(['65', '76', '77'], 1);
   const totalRevenue = revenue.reduce((s, r) => s + r.amount, 0);
   const totalCostOfSales = costOfSales.reduce((s, r) => s + r.amount, 0);
   const grossProfit = totalRevenue - totalCostOfSales;
@@ -1294,13 +1307,23 @@ export const generateBalanceSheetReport = (
   const currentLiabilities = liabilities.filter(e => getAccountByCode(e.accountCode)?.category === 'current').map(toLine);
   const nonCurrentLiabilities = liabilities.filter(e => getAccountByCode(e.accountCode)?.category !== 'current').map(toLine);
   const totalAssets = [...currentAssets, ...nonCurrentAssets].reduce((s, l) => s + l.balance, 0);
-  const totalLiabilities = [...currentLiabilities, ...nonCurrentLiabilities].reduce((s, l) => s + Math.abs(l.balance), 0);
-  const totalEquity = equity.reduce((s, e) => s + Math.abs(e.credit - e.debit), 0);
+  // assets read as debits, liabilities and equity as credits
+  const asCredit = (l: BalanceSheetLine) => ({ ...l, balance: Math.round(-l.balance * 100) / 100 || 0 });
+  const totalLiabilities = -[...currentLiabilities, ...nonCurrentLiabilities].reduce((s, l) => s + l.balance, 0);
+  const equityLines = equity.map(e => asCredit(toLine(e)));
+  // profit that has not yet been closed into equity still belongs to the owners
+  const openResult = -tb
+    .filter(e => ['revenue', 'expense'].includes(getAccountByCode(e.accountCode)?.type ?? ''))
+    .reduce((s, e) => s + e.debit - e.credit, 0);
+  if (Math.abs(openResult) >= 0.005) {
+    equityLines.push({ accountCode: '—', accountName: 'Result not yet closed', balance: openResult });
+  }
+  const totalEquity = equityLines.reduce((s, l) => s + l.balance, 0);
   return {
     asOf,
     assets: { current: currentAssets, nonCurrent: nonCurrentAssets, totalAssets },
-    liabilities: { current: currentLiabilities.map(l => ({ ...l, balance: Math.abs(l.balance) })), nonCurrent: nonCurrentLiabilities.map(l => ({ ...l, balance: Math.abs(l.balance) })), totalLiabilities },
-    equity: equity.map(e => ({ accountCode: e.accountCode, accountName: e.accountName, balance: Math.abs(e.credit - e.debit) })),
+    liabilities: { current: currentLiabilities.map(asCredit), nonCurrent: nonCurrentLiabilities.map(asCredit), totalLiabilities },
+    equity: equityLines,
     totalEquity,
     totalLiabilitiesAndEquity: totalLiabilities + totalEquity,
   };

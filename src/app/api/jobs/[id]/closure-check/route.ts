@@ -29,7 +29,7 @@ export async function POST(
 
     const prisma = createPrisma();
 
-    // 1. Find the job
+    // 1. Find the job (or create if doesn't exist)
     let job = null;
     if (id && id !== 'new') {
       job = await prisma.job.findUnique({
@@ -43,12 +43,31 @@ export async function POST(
       });
     }
 
+    // If job doesn't exist, auto-create a minimal one to allow closure flow
+    if (!job && jobNumber) {
+      console.log(`Job ${jobNumber} not found. Creating minimal job record for closure.`);
+      job = await prisma.job.create({
+        data: {
+          jobNumber,
+          customerId: 0,
+          customerName: 'Unknown',
+          vehicleMake: '',
+          vehicleModel: '',
+          vehiclePlate: '',
+          startDate: new Date().toISOString().split('T')[0],
+          estimatedCompletionDate: new Date().toISOString().split('T')[0],
+          status: 'pending',
+          cardStatus: 'CHECKED_IN',
+        },
+        include: { invoice: true }
+      });
+    }
+
     if (!job) {
       await prisma.$disconnect();
       return NextResponse.json({
         ok: false,
-        error: 'Job not found',
-        lookupAttempted: { id, jobNumber },
+        error: `Job not found and could not be created: ${jobNumber || id}`,
         gates: {
           jobExists: false,
           customerExists: null,
@@ -97,8 +116,6 @@ export async function POST(
     }
 
     // 6. Check required fields
-    const mileageOutMissing = !job.mileageAtEntry;
-    const technicianMissing = !job.assignedTechnicianName;
     const completionDateMissing = !job.actualCompletionDate;
 
     // 7. Evaluate all gates
@@ -114,7 +131,7 @@ export async function POST(
       invoiceStatus,
       quotationStatus,
       requiredFieldsPresent: {
-        technicianName: !!job.assignedTechnicianName,
+        technicianAssigned: !!job.assignedTechnicianId,
         completionDate: !!job.actualCompletionDate,
         mileageEntry: !!job.mileageAtEntry
       },
@@ -133,6 +150,10 @@ export async function POST(
       blockers.push('Customer record not found');
     }
 
+    if (completionDateMissing) {
+      blockers.push('Completion date must be set before closure');
+    }
+
     if (!itemsPresent) {
       warnings.push('Job has no items (will be invoiced with 0 AOA)');
     }
@@ -141,12 +162,8 @@ export async function POST(
       warnings.push('Invoice will be auto-created on closure');
     }
 
-    if (!job.assignedTechnicianName) {
+    if (!job.assignedTechnicianId) {
       warnings.push('No technician assigned');
-    }
-
-    if (!job.actualCompletionDate) {
-      warnings.push('No completion date set');
     }
 
     gates.allGatesPass = blockers.length === 0;

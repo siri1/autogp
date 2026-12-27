@@ -8,11 +8,9 @@ import { FileText, DollarSign, AlertCircle, Download, CreditCard } from 'lucide-
 import { useLanguage } from '@/contexts/LanguageContext';
 import {
   type Invoice,
-  type InvoicePayment,
   type PaymentMethod,
-  applyPaymentToInvoice,
-  SAMPLE_INVOICES,
 } from '@/lib/chart-of-accounts';
+import type { AccountingAct } from '@/hooks/useAccounting';
 
 const fmt = (n: number) => `AOA ${n.toLocaleString('pt-AO')}`;
 
@@ -24,9 +22,10 @@ const STATUS_COLOR: Record<string, string> = {
   partially_paid: 'bg-yellow-100 text-yellow-700',
 };
 
-export default function InvoiceRegister() {
+export default function InvoiceRegister({ invoices, act }: { invoices: Invoice[]; act: AccountingAct }) {
   const { t } = useLanguage();
-  const [invoices, setInvoices] = useState<Invoice[]>(SAMPLE_INVOICES);
+  const [payError, setPayError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [showPayDialog, setShowPayDialog] = useState(false);
   const [filterStatus, setFilterStatus] = useState<string>('all');
@@ -44,23 +43,26 @@ export default function InvoiceRegister() {
   const totalPaid = invoices.reduce((s, i) => s + i.amountPaid, 0);
 
   const openPayDialog = (inv: Invoice) => {
+    setPayError('');
     setSelectedInvoice(inv);
     setPayForm({ amount: String(inv.balance), method: 'bank_transfer', date: new Date().toISOString().split('T')[0], reference: '' });
     setShowPayDialog(true);
   };
 
-  const recordPayment = () => {
+  const recordPayment = async () => {
     if (!selectedInvoice) return;
     const amt = parseFloat(payForm.amount);
     if (!amt || amt <= 0) return;
-    const payment: Omit<InvoicePayment, 'id' | 'invoiceId'> = {
-      date: payForm.date,
-      amount: Math.min(amt, selectedInvoice.balance),
+    setSaving(true);
+    const failure = await act('payInvoice', {
+      invoiceId: selectedInvoice.id,
+      amount: amt,
       method: payForm.method,
-      reference: payForm.reference || undefined,
-    };
-    const { updatedInvoice } = applyPaymentToInvoice(selectedInvoice, payment);
-    setInvoices(prev => prev.map(i => i.id === updatedInvoice.id ? updatedInvoice : i));
+      date: payForm.date,
+      reference: payForm.reference,
+    });
+    setSaving(false);
+    if (failure) return setPayError(failure);
     setShowPayDialog(false);
     setSelectedInvoice(null);
   };
@@ -108,7 +110,7 @@ export default function InvoiceRegister() {
       {/* Toolbar */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex gap-2 flex-wrap">
-          {['all', 'sent', 'overdue', 'partially_paid', 'paid', 'draft'].map(s => (
+          {['all', 'sent', 'overdue', 'partially_paid', 'paid'].map(s => (
             <button
               key={s}
               onClick={() => setFilterStatus(s)}
@@ -211,9 +213,10 @@ export default function InvoiceRegister() {
               </div>
             </div>
           )}
+          {payError && <p role="alert" className="text-sm text-red-700">{payError}</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowPayDialog(false)}>{t.cancel}</Button>
-            <Button onClick={recordPayment} disabled={!payForm.amount || parseFloat(payForm.amount) <= 0}>
+            <Button onClick={recordPayment} disabled={saving || !payForm.amount || parseFloat(payForm.amount) <= 0}>
               {t.accRecordPayment}
             </Button>
           </DialogFooter>

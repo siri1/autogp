@@ -361,6 +361,12 @@ export async function emitirFatura(
       },
     });
 
+    // Link the invoice to its job: payment registration looks it up there
+    await prisma.job.update({
+      where: { id: appointment.jobCard.id },
+      data: { invoiceId: invoice.id },
+    });
+
     // Update appointment status
     await prisma.appointment.update({
       where: { id: appointmentId },

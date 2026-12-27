@@ -5,7 +5,7 @@ import { useLanguage } from '@/contexts/LanguageContext';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { User, FileText, Download } from 'lucide-react';
-import { SAMPLE_INVOICES, generateCustomerStatement, type CustomerStatement } from '@/lib/chart-of-accounts';
+import { generateCustomerStatement, type CustomerStatement, type Invoice } from '@/lib/chart-of-accounts';
 import { exportCustomerStatementToPDF } from '@/lib/quotation-invoice';
 
 const fmt = (n: number) => `AOA ${n.toLocaleString('pt-AO')}`;
@@ -18,9 +18,8 @@ const STATUS_COLOR: Record<string, string> = {
   partially_paid: 'bg-yellow-100 text-yellow-700',
 };
 
-export default function CustomerStatements() {
+export default function CustomerStatements({ invoices }: { invoices: Invoice[] }) {
   const { t, language } = useLanguage();
-  const invoices = SAMPLE_INVOICES;
 
   // Build unique customer list from invoices
   const customers = Array.from(
@@ -30,7 +29,9 @@ export default function CustomerStatements() {
     }, new Map<number, { id: number; name: string; email?: string }>())
   ).map(([, v]) => v);
 
-  const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(customers[0]?.id ?? null);
+  const [pickedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
+  // invoices arrive after the first render
+  const selectedCustomerId = pickedCustomerId ?? customers[0]?.id ?? null;
 
   const statement: CustomerStatement | null = selectedCustomerId !== null
     ? generateCustomerStatement(selectedCustomerId, invoices)

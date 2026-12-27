@@ -8,15 +8,12 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { ShoppingCart, AlertCircle, CheckCircle, Plus, CreditCard, Download } from 'lucide-react';
 import {
   type VendorBill,
-  type BillPayment,
   type PaymentMethod,
   type BillCategory,
   BILL_CATEGORY_LABELS,
   BILL_CATEGORY_ACCOUNT_MAP,
-  applyPaymentToBill,
-  generateBillNumber,
-  SAMPLE_VENDOR_BILLS,
 } from '@/lib/chart-of-accounts';
+import type { AccountingAct, BillRow } from '@/hooks/useAccounting';
 
 const fmt = (n: number) => `AOA ${n.toLocaleString('pt-AO')}`;
 
@@ -29,16 +26,17 @@ const STATUS_COLOR: Record<string, string> = {
 };
 
 const EMPTY_BILL: Omit<VendorBill, 'id' | 'billNumber' | 'amountPaid' | 'balance' | 'status' | 'payments'> = {
-  vendorName: '', date: '', dueDate: '', category: 'parts_purchase',
-  expenseAccountCode: BILL_CATEGORY_ACCOUNT_MAP.parts_purchase, description: '',
+  vendorName: '', date: '', dueDate: '', category: 'other',
+  expenseAccountCode: BILL_CATEGORY_ACCOUNT_MAP.other, description: '',
   subtotal: 0, vatAmount: 0, total: 0,
 };
 
-export default function BillsRegister() {
+export default function BillsRegister({ bills, act }: { bills: BillRow[]; act: AccountingAct }) {
   const { t } = useLanguage();
-  const [bills, setBills] = useState<VendorBill[]>(SAMPLE_VENDOR_BILLS);
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [filterStatus, setFilterStatus] = useState('all');
-  const [selectedBill, setSelectedBill] = useState<VendorBill | null>(null);
+  const [selectedBill, setSelectedBill] = useState<BillRow | null>(null);
   const [showPayDialog, setShowPayDialog] = useState(false);
   const [showNewDialog, setShowNewDialog] = useState(false);
   const [newBill, setNewBill] = useState({ ...EMPTY_BILL });
@@ -55,41 +53,36 @@ export default function BillsRegister() {
     setNewBill(p => ({ ...p, subtotal: sub, vatAmount: vat, total: sub + vat }));
   };
 
-  const saveBill = () => {
-    const id = Date.now();
-    const bill: VendorBill = {
-      ...newBill,
-      id,
-      billNumber: generateBillNumber(bills.length),
-      expenseAccountCode: BILL_CATEGORY_ACCOUNT_MAP[newBill.category],
-      amountPaid: 0,
-      balance: newBill.total,
-      status: 'pending',
-      payments: [],
-    };
-    setBills(prev => [bill, ...prev]);
+  const saveBill = async () => {
+    setSaving(true);
+    const failure = await act('createBill', newBill);
+    setSaving(false);
+    if (failure) return setFormError(failure);
     setShowNewDialog(false);
     setNewBill({ ...EMPTY_BILL });
   };
 
-  const openPayDialog = (bill: VendorBill) => {
+  const openPayDialog = (bill: BillRow) => {
+    setFormError('');
     setSelectedBill(bill);
     setPayForm({ amount: String(bill.balance), method: 'bank_transfer', date: new Date().toISOString().split('T')[0], reference: '' });
     setShowPayDialog(true);
   };
 
-  const recordPayment = () => {
+  const recordPayment = async () => {
     if (!selectedBill) return;
     const amt = parseFloat(payForm.amount);
     if (!amt || amt <= 0) return;
-    const payment: Omit<BillPayment, 'id' | 'billId'> = {
-      date: payForm.date,
-      amount: Math.min(amt, selectedBill.balance),
+    setSaving(true);
+    const failure = await act('payBill', {
+      source: selectedBill.source,
+      id: selectedBill.id,
+      amount: amt,
       method: payForm.method,
-      reference: payForm.reference || undefined,
-    };
-    const { updatedBill } = applyPaymentToBill(selectedBill, payment);
-    setBills(prev => prev.map(b => b.id === updatedBill.id ? updatedBill : b));
+      date: payForm.date,
+    });
+    setSaving(false);
+    if (failure) return setFormError(failure);
     setShowPayDialog(false);
   };
 
@@ -144,7 +137,7 @@ export default function BillsRegister() {
         </div>
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={exportCSV}><Download className="h-4 w-4 mr-2" />{t.exportCSV}</Button>
-          <Button size="sm" onClick={() => setShowNewDialog(true)}><Plus className="h-4 w-4 mr-2" />{t.accNewBill}</Button>
+          <Button size="sm" onClick={() => { setFormError(''); setShowNewDialog(true); }}><Plus className="h-4 w-4 mr-2" />{t.accNewBill}</Button>
         </div>
       </div>
 
@@ -166,7 +159,7 @@ export default function BillsRegister() {
           </thead>
           <tbody>
             {filtered.map(bill => (
-              <tr key={bill.id} className="border-b hover:bg-slate-50">
+              <tr key={`${bill.source}-${bill.id}`} className="border-b hover:bg-slate-50">
                 <td className="px-4 py-3 font-mono text-xs text-orange-700">{bill.billNumber}</td>
                 <td className="px-4 py-3 font-medium">{bill.vendorName}</td>
                 <td className="px-4 py-3 text-slate-600">{BILL_CATEGORY_LABELS[bill.category]}</td>
@@ -221,7 +214,7 @@ export default function BillsRegister() {
               <label className="block text-sm font-medium mb-1">Category</label>
               <select value={newBill.category} onChange={e => setNewBill(p => ({ ...p, category: e.target.value as BillCategory, expenseAccountCode: BILL_CATEGORY_ACCOUNT_MAP[e.target.value as BillCategory] }))}
                 className="w-full border rounded-lg px-3 py-2 text-sm">
-                {(Object.keys(BILL_CATEGORY_LABELS) as BillCategory[]).map(c => (
+                {(Object.keys(BILL_CATEGORY_LABELS) as BillCategory[]).filter(c => c !== 'parts_purchase' && c !== 'opening_balance').map(c => (
                   <option key={c} value={c}>{BILL_CATEGORY_LABELS[c]}</option>
                 ))}
               </select>
@@ -244,9 +237,10 @@ export default function BillsRegister() {
               </div>
             )}
           </div>
+          {formError && <p role="alert" className="text-sm text-red-700">{formError}</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowNewDialog(false)}>{t.cancel}</Button>
-            <Button onClick={saveBill} disabled={!canSave}>{t.save}</Button>
+            <Button onClick={saveBill} disabled={saving || !canSave}>{t.save}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -283,16 +277,12 @@ export default function BillsRegister() {
                 <input type="date" value={payForm.date} onChange={e => setPayForm(p => ({ ...p, date: e.target.value }))}
                   className="w-full border rounded-lg px-3 py-2 text-sm" />
               </div>
-              <div>
-                <label className="block text-sm font-medium mb-1">Reference</label>
-                <input value={payForm.reference} onChange={e => setPayForm(p => ({ ...p, reference: e.target.value }))}
-                  className="w-full border rounded-lg px-3 py-2 text-sm" placeholder="Optional" />
-              </div>
             </div>
           )}
+          {formError && <p role="alert" className="text-sm text-red-700">{formError}</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowPayDialog(false)}>{t.cancel}</Button>
-            <Button onClick={recordPayment} disabled={!payForm.amount || parseFloat(payForm.amount) <= 0}>{t.accRecordPayment}</Button>
+            <Button onClick={recordPayment} disabled={saving || !payForm.amount || parseFloat(payForm.amount) <= 0}>{t.accRecordPayment}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

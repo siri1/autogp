@@ -1,33 +1,41 @@
 import { NextResponse } from 'next/server';
 import createPrisma from '@/lib/db';
-
-// SAMPLE_MOVEMENTS is defined inside PartsInventory.tsx - for now use empty array
-const SAMPLE_MOVEMENTS: any[] = [];
+import { pick } from '@/lib/persist';
 
 export async function GET() {
-  if (!process.env.DATABASE_URL) return NextResponse.json(SAMPLE_MOVEMENTS);
+  if (!process.env.DATABASE_URL) return NextResponse.json([]);
+  const prisma = createPrisma();
   try {
-    const prisma = createPrisma();
-    const rows = await prisma.stockMovement.findMany({ orderBy: { id: 'asc' } });
+    return NextResponse.json(await prisma.stockMovement.findMany({ orderBy: { id: 'asc' } }));
+  } catch (e) {
+    console.error('stock-movements load error:', e);
+    return NextResponse.json({ error: 'Failed to load' }, { status: 500 });
+  } finally {
     await prisma.$disconnect();
-    return NextResponse.json(rows.length ? rows : SAMPLE_MOVEMENTS);
-  } catch {
-    return NextResponse.json(SAMPLE_MOVEMENTS);
   }
 }
 
+const FIELDS = ['partId', 'partNumber', 'partName', 'type', 'quantity', 'date', 'reference', 'notes'] as const;
+
 export async function POST(req: Request) {
   if (!process.env.DATABASE_URL) return NextResponse.json({ ok: true });
+  const prisma = createPrisma();
   try {
     const items = await req.json();
-    const prisma = createPrisma();
-    await prisma.$transaction([
-      prisma.stockMovement.deleteMany(),
-      prisma.stockMovement.createMany({ data: items }),
-    ]);
-    await prisma.$disconnect();
+    if (!Array.isArray(items)) return NextResponse.json({ error: 'Expected an array' }, { status: 400 });
+    for (const item of items) {
+      const data = pick(item, FIELDS);
+      const existing = item.id
+        ? await prisma.stockMovement.findUnique({ where: { id: item.id } })
+        : null;
+      if (existing) await prisma.stockMovement.update({ where: { id: existing.id }, data });
+      else await prisma.stockMovement.create({ data });
+    }
     return NextResponse.json({ ok: true });
   } catch (e) {
+    console.error('stock-movements save error:', e);
     return NextResponse.json({ error: String(e) }, { status: 500 });
+  } finally {
+    await prisma.$disconnect();
   }
 }
